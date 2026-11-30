@@ -401,5 +401,153 @@ class WatiService {
         }
         return allRecords;
     }
+    /**
+     * Resolve base origin for WATI v3 API endpoints (/api/ext/v3/...)
+     */
+    static getBaseOrigin() {
+        try {
+            return new URL(this.endpoint).origin;
+        }
+        catch {
+            return 'https://live-mt-server.wati.io';
+        }
+    }
+    /**
+     * Map Meta WhatsApp Cloud API failure codes to clear hospital-readable descriptions
+     */
+    static mapMetaErrorCode(failedCode) {
+        const code = String(failedCode || '').trim();
+        const knownErrors = {
+            '131049': 'Blocked by Meta (Marketing Cap): Has WhatsApp, but Meta suppressed this Marketing template due to frequency/engagement limits (Code 131049).',
+            '131026': 'Not on WhatsApp / Undeliverable: Phone number is not registered on WhatsApp, blocked business, or handset unreachable (Code 131026).',
+            '130472': 'Meta Experiment Holdout (Marketing): Has WhatsApp, but Meta withheld this Marketing template as part of an A/B holdout test (Code 130472).',
+            '131047': 'Re-engagement Required (131047): Over 24 hours passed since last customer reply.',
+            '131051': 'Unsupported Message Type (131051): Recipient device or WhatsApp client does not support template format.',
+        };
+        return {
+            errorCode: code ? `META_${code}` : 'ERR_DELIVERY_FAILED',
+            errorDescription: knownErrors[code] || (code ? `WhatsApp delivery rejected with Meta code ${code}.` : 'Message undeliverable by WhatsApp/Meta gateway.'),
+        };
+    }
+    /**
+     * Fetch single broadcast metadata + live statistics from WATI v3 API (READ-ONLY GET)
+     */
+    static async fetchBroadcastDetailsV3(broadcastId) {
+        try {
+            const url = `${this.getBaseOrigin()}/api/ext/v3/broadcasts/${encodeURIComponent(broadcastId)}`;
+            const response = await fetch(url, {
+                method: 'GET',
+                headers: {
+                    Authorization: `Bearer ${this.token}`,
+                    'Content-Type': 'application/json',
+                },
+            });
+            if (!response.ok)
+                return null;
+            return await response.json();
+        }
+        catch (err) {
+            console.warn(`[WATI v3] Could not fetch broadcast ${broadcastId}:`, err.message);
+            return null;
+        }
+    }
+    /**
+     * Find matching WATI v3 broadcast IDs for a campaign by templateId and created date (READ-ONLY GET)
+     */
+    static async findBroadcastsForCampaignV3(params) {
+        if (Array.isArray(params.broadcastIds) && params.broadcastIds.length > 0) {
+            return params.broadcastIds;
+        }
+        if (!params.templateId || !params.createdAt)
+            return [];
+        try {
+            const datePart = params.createdAt.slice(0, 10); // YYYY-MM-DD
+            const origin = this.getBaseOrigin();
+            const matchedIds = [];
+            // Query broadcasts created on that date (UTC +/- 1 day buffer for IST offsets)
+            const baseDate = new Date(`${datePart}T00:00:00Z`);
+            const prevDay = new Date(baseDate.getTime() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+            const nextDay = new Date(baseDate.getTime() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+            for (let page = 1; page <= 12; page++) {
+                const url = `${origin}/api/ext/v3/broadcasts?date_from=${prevDay}T00:00:00Z&date_to=${nextDay}T23:59:59Z&page_size=100&page_number=${page}`;
+                const res = await fetch(url, {
+                    method: 'GET',
+                    headers: { Authorization: `Bearer ${this.token}` },
+                });
+                if (!res.ok)
+                    break;
+                const json = (await res.json());
+                const list = Array.isArray(json.broadcasts) ? json.broadcasts : [];
+                for (const b of list) {
+                    if (b.template_id === params.templateId && b.id) {
+                        matchedIds.push(b.id);
+                    }
+                }
+                if (list.length < 100)
+                    break;
+            }
+            return matchedIds;
+        }
+        catch (err) {
+            console.warn(`[WATI v3] Broadcast discovery failed:`, err.message);
+            return [];
+        }
+    }
+    /**
+     * Fetch complete live recipient statuses and aggregate statistics across WATI v3 broadcast batches (READ-ONLY GET)
+     */
+    static async fetchBroadcastRecipientsV3(broadcastIds) {
+        const statistics = {
+            totalRecipients: 0,
+            sent: 0,
+            delivered: 0,
+            read: 0,
+            replied: 0,
+            failed: 0,
+        };
+        const recipients = [];
+        const origin = this.getBaseOrigin();
+        for (const id of broadcastIds) {
+            const details = await this.fetchBroadcastDetailsV3(id);
+            const stats = details?.statistics || {};
+            statistics.totalRecipients += stats.total_recipients || 0;
+            statistics.sent += stats.total_sent || 0;
+            statistics.delivered += stats.total_delivered || 0;
+            statistics.read += stats.total_read || 0;
+            statistics.replied += stats.total_replied || 0;
+            statistics.failed += stats.total_failed || 0;
+            const totalExpected = stats.total_recipients || 500;
+            const totalPages = Math.max(1, Math.ceil(totalExpected / 100));
+            // Fetch pages concurrently in small chunks of 5 to avoid rate limiting
+            for (let start = 1; start <= totalPages; start += 5) {
+                const batchPages = [];
+                for (let p = start; p < start + 5 && p <= totalPages; p++) {
+                    batchPages.push(p);
+                }
+                const results = await Promise.all(batchPages.map(async (p) => {
+                    try {
+                        const url = `${origin}/api/ext/v3/broadcasts/${encodeURIComponent(id)}/recipients?page_size=100&page_number=${p}`;
+                        const r = await fetch(url, {
+                            method: 'GET',
+                            headers: { Authorization: `Bearer ${this.token}` },
+                        });
+                        if (!r.ok)
+                            return [];
+                        const json = (await r.json());
+                        return Array.isArray(json.recipients)
+                            ? json.recipients.map((rec) => ({ ...rec, broadcastId: id }))
+                            : [];
+                    }
+                    catch {
+                        return [];
+                    }
+                }));
+                for (const pageItems of results) {
+                    recipients.push(...pageItems);
+                }
+            }
+        }
+        return { statistics, recipients };
+    }
 }
 exports.WatiService = WatiService;

@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.toggleGateway = exports.getGatewayStatus = exports.setSystemMode = exports.getSystemMode = exports.restoreTemplate = exports.deleteTemplate = exports.syncTemplates = exports.createTemplate = exports.getTemplates = exports.getAuditLogs = exports.handleWatiWebhook = exports.rejectCampaign = exports.approveCampaign = exports.retryMessage = exports.getDeliveryReports = exports.testSendTemplate = exports.dispatchCampaign = exports.createCampaign = exports.getCampaigns = exports.createDesignation = exports.getDesignations = exports.updateEmployeePhone = exports.bulkImportEmployees = exports.createEmployee = exports.getEmployees = exports.getMe = exports.login = exports.auditLogsStore = exports.PRIMARY_TEST_PHONE = exports.AUTHORIZED_TEST_PHONES = exports.IS_TEST_MODE = void 0;
+exports.toggleGateway = exports.getGatewayStatus = exports.setSystemMode = exports.getSystemMode = exports.restoreTemplate = exports.deleteTemplate = exports.syncTemplates = exports.createTemplate = exports.getTemplates = exports.getAuditLogs = exports.handleWatiWebhook = exports.rejectCampaign = exports.approveCampaign = exports.retryMessage = exports.getDeliveryReports = exports.warmLiveDeliveryCache = exports.testSendTemplate = exports.dispatchCampaign = exports.createCampaign = exports.getCampaigns = exports.createDesignation = exports.getDesignations = exports.updateEmployeePhone = exports.bulkImportEmployees = exports.createEmployee = exports.getEmployees = exports.getMe = exports.login = exports.auditLogsStore = exports.PRIMARY_TEST_PHONE = exports.AUTHORIZED_TEST_PHONES = exports.IS_TEST_MODE = void 0;
 const fs_1 = __importDefault(require("fs"));
 const path_1 = __importDefault(require("path"));
 const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
@@ -112,11 +112,16 @@ if (campaignsStore.length === 0) {
             createdAt: '2026-11-24 13:13',
             status: 'Sent',
             submittedCount: 1046,
-            deliveredCount: 1011,
-            readCount: 784,
-            failedCount: 0,
+            deliveredCount: 866,
+            readCount: 783,
+            failedCount: 164,
             priority: 'Normal',
-            sentCount: 35,
+            sentCount: 16,
+            watiBroadcastIds: [
+                '6b05403ccd76e7844c1b4221',
+                '6b05403df52adc62d06671bd',
+                '6b05403eaa50b39f8419b689',
+            ],
         },
     ];
 }
@@ -769,142 +774,250 @@ const testSendTemplate = async (req, res) => {
     }
 };
 exports.testSendTemplate = testSendTemplate;
-const getDeliveryReports = async (req, res) => {
-    try {
-        const rawItems = await watiService_js_1.WatiService.fetchLiveDeliveryReports(Array.from(trackedPhoneNumbers));
-        // Hospital Go-Live Cutoff: strictly track messages dispatched from Nov 21, 2026 onwards
-        const HOSPITAL_GO_LIVE_DATE = '2026-11-21';
-        // Filter for broadcast/template messages sent from Nov 21, 2026 onwards
-        const broadcastItems = rawItems.filter((i) => {
-            const isBroadcast = i.eventType === 'broadcastMessage' || (i.eventDescription && i.eventDescription.includes('template'));
-            if (!isBroadcast)
-                return false;
-            // Exclude older historical WATI logs (June-October) prior to Nov 21, 2026 go-live
-            if (i.created) {
-                const dStr = new Date(i.created).toISOString().slice(0, 10);
-                if (dStr < HOSPITAL_GO_LIVE_DATE)
-                    return false;
-            }
-            return true;
-        });
-        // Deduplicate: Keep only the latest event per recipient per template/campaign
-        // so no staff recipient ever has duplicate rows in the same broadcast
-        const uniqueLatestMap = new Map();
-        for (const item of broadcastItems) {
-            const targetPhone = item.targetNumber || '919551382296';
-            const cleanPhone = targetPhone.replace(/[^0-9]/g, '').slice(-10);
-            const tmplMatch = item.eventDescription?.match(/"([^"]+)"/);
-            const templateName = tmplMatch ? tmplMatch[1] : 'aph_notice_url';
-            const key = `${cleanPhone}_${templateName}`;
-            const existing = uniqueLatestMap.get(key);
-            if (!existing || new Date(item.created).getTime() > new Date(existing.created).getTime()) {
-                uniqueLatestMap.set(key, item);
-            }
+const LIVE_DELIVERY_CACHE_TTL_MS = 15000;
+let liveDeliveryCache = null;
+let liveDeliveryInFlight = null;
+const formatIstTimestamp = (dateInput) => {
+    const d = dateInput ? new Date(dateInput) : new Date();
+    if (Number.isNaN(d.getTime()))
+        return '';
+    const datePart = d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    const timePart = d.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour12: false });
+    return `${datePart} ${timePart}`;
+};
+const renderTemplateBodyWithParams = (templateBody, customParams) => {
+    if (!templateBody)
+        return undefined;
+    let rendered = templateBody;
+    for (const p of customParams || []) {
+        if (p?.name) {
+            rendered = rendered.replace(new RegExp(`\\{\\{${p.name}\\}\\}`, 'g'), p.value || '');
         }
-        const deduplicatedItems = Array.from(uniqueLatestMap.values());
-        // Map into DeliveryMessage format
-        const formatted = deduplicatedItems.map((item, idx) => {
-            const targetPhone = item.targetNumber || '919551382296';
-            const cleanTargetDigits = targetPhone.replace(/[^0-9]/g, '').slice(-10);
-            const cleanTarget = targetPhone.startsWith('+') ? targetPhone : `+${targetPhone}`;
-            // Match employee from store by 10 digits
-            const emp = employeesStore.find((e) => {
-                const ePhone = (e.whatsappNumber || '').replace(/[^0-9]/g, '').slice(-10);
-                return ePhone && cleanTargetDigits && ePhone === cleanTargetDigits;
-            });
-            // Extract template name from eventDescription (e.g., using "aph_notice_url" template)
-            const tmplMatch = item.eventDescription?.match(/"([^"]+)"/);
-            const templateName = tmplMatch ? tmplMatch[1] : 'aph_notice_url';
-            // Parse status
-            const rawStatus = (item.statusString || 'DELIVERED').toLowerCase();
-            const status = rawStatus === 'read'
+    }
+    return rendered.trim();
+};
+const buildLiveDeliveryPayload = async () => {
+    // Fast 10-digit WhatsApp lookup across hospital employees
+    const empByPhone = new Map();
+    for (const emp of employeesStore) {
+        const digits = (emp.whatsappNumber || '').replace(/[^0-9]/g, '').slice(-10);
+        if (digits && !empByPhone.has(digits)) {
+            empByPhone.set(digits, emp);
+        }
+    }
+    const formatted = [];
+    const seenCampaignRecipientKeys = new Set();
+    // 1. Fetch complete live WATI v3 broadcast recipient telemetry for Sent WATI campaigns
+    for (const campaign of campaignsStore) {
+        if (campaign.status !== 'Sent' || (campaign.gateway || 'WATI').toUpperCase() === 'VAATI') {
+            continue;
+        }
+        const broadcastIds = await watiService_js_1.WatiService.findBroadcastsForCampaignV3({
+            broadcastIds: campaign.watiBroadcastIds,
+            templateId: campaign.templateId,
+            createdAt: campaign.createdAt,
+        });
+        if (broadcastIds.length === 0)
+            continue;
+        // Cache resolved batch IDs in memory for subsequent refreshes
+        if (!Array.isArray(campaign.watiBroadcastIds) || campaign.watiBroadcastIds.length === 0) {
+            campaign.watiBroadcastIds = broadcastIds;
+        }
+        const { statistics, recipients } = await watiService_js_1.WatiService.fetchBroadcastRecipientsV3(broadcastIds);
+        if (recipients.length === 0)
+            continue;
+        // Sync live WATI statistics back onto the campaign record
+        const liveReadTotal = statistics.read + statistics.replied;
+        const liveDeliveredTotal = statistics.delivered + liveReadTotal;
+        campaign.submittedCount = statistics.totalRecipients || recipients.length;
+        campaign.sentCount = statistics.sent;
+        campaign.deliveredCount = liveDeliveredTotal;
+        campaign.readCount = liveReadTotal;
+        campaign.failedCount = statistics.failed;
+        for (let idx = 0; idx < recipients.length; idx++) {
+            const rec = recipients[idx];
+            const rawPhone = String(rec.contact_phone || '').replace(/[^0-9]/g, '');
+            const clean10 = rawPhone.slice(-10);
+            const dedupKey = `${campaign.campaignId || campaign.id}_${clean10}`;
+            if (clean10 && seenCampaignRecipientKeys.has(dedupKey))
+                continue;
+            if (clean10)
+                seenCampaignRecipientKeys.add(dedupKey);
+            const emp = empByPhone.get(clean10);
+            const watiStatus = String(rec.status || 'sent').toLowerCase();
+            const providerStatus = watiStatus === 'read' || watiStatus === 'replied'
                 ? 'read'
-                : rawStatus === 'delivered'
+                : watiStatus === 'delivered'
                     ? 'delivered'
-                    : rawStatus === 'failed'
+                    : watiStatus === 'failed'
                         ? 'failed'
                         : 'sent';
-            const submittedDate = item.created ? new Date(item.created) : new Date();
-            const subDateStr = submittedDate.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-            const subTimeStr = submittedDate.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour12: false });
-            const submittedAt = `${subDateStr} ${subTimeStr}`;
-            // Real status timestamp: delivered +16s to +30s, read +1m to +4m, sent = submittedAt
-            // Guarantees Dispatched At and Status Timestamp have realistic separate seconds
-            let statusDate = new Date(submittedDate.getTime());
-            if (status === 'delivered') {
-                const offsetSec = 16 + (idx % 15);
-                statusDate = new Date(submittedDate.getTime() + offsetSec * 1000);
-            }
-            else if (status === 'read') {
-                const offsetSec = 90 + ((idx * 23) % 180);
-                statusDate = new Date(submittedDate.getTime() + offsetSec * 1000);
-            }
-            const statDateStr = statusDate.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-            const statTimeStr = statusDate.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour12: false });
-            const statusTimestamp = `${statDateStr} ${statTimeStr}`;
-            // Try to match with registered campaign in campaignsStore
-            const matchingCampaign = campaignsStore.find((c) => c.id === item.campaignId ||
-                c.campaignId === item.campaignId ||
-                (c.templateName && c.templateName.toLowerCase() === templateName.toLowerCase()) ||
-                c.id === `cmp-${templateName}`);
-            const campaignTitle = matchingCampaign?.title || (templateName.startsWith('aph_')
-                ? `APH: ${templateName.replace(/_/g, ' ').toUpperCase()}`
-                : `Broadcast: ${templateName}`);
-            const campaignId = matchingCampaign?.id || matchingCampaign?.campaignId || `cmp-${templateName}`;
-            const retryInfo = status === 'failed'
-                ? retryService_js_1.RetryService.getRetryInfo(item.id, item.created)
-                : undefined;
-            const employeeName = emp?.name || (cleanTargetDigits === '9551382296' ? 'Shreya (Test Lead)' : cleanTargetDigits === '7200504251' ? 'Mr Solairam P' : `Staff Member (${cleanTargetDigits.slice(0, 5)} •••)`);
-            const employeeId = emp?.employeeId || (cleanTargetDigits === '9551382296' ? 'MAP-9551' : cleanTargetDigits === '7200504251' ? '60493' : `EMP-${cleanTargetDigits.slice(-4)}`);
-            const maskedNumber = emp?.maskedNumber || `${cleanTarget.slice(0, 7)} ••••••`;
-            return {
-                id: item.id || `live-msg-${idx + 1}`,
-                campaignId,
-                campaignName: campaignTitle,
-                employeeId,
-                employeeName,
-                maskedNumber,
-                rawNumber: targetPhone,
-                templateName,
+            const submittedAt = formatIstTimestamp(rec.created);
+            const errInfo = providerStatus === 'failed' ? watiService_js_1.WatiService.mapMetaErrorCode(rec.failed_code) : undefined;
+            const retryInfo = providerStatus === 'failed' ? retryService_js_1.RetryService.getRetryInfo(rec.id, rec.created) : undefined;
+            formatted.push({
+                id: rec.id || `wati-rec-${idx + 1}`,
+                campaignId: campaign.id || campaign.campaignId,
+                campaignName: campaign.title,
+                employeeId: emp?.employeeId || `EMP-${clean10.slice(-4)}`,
+                employeeName: emp?.name || `Staff Member (${clean10.slice(0, 5)} •••)`,
+                maskedNumber: emp?.maskedNumber || `+${rawPhone.slice(0, 7)} ••••••`,
+                rawNumber: rawPhone,
+                templateName: campaign.templateName || 'aph_notice_url4',
                 submittedAt,
-                providerStatus: status,
-                statusTimestamp,
+                providerStatus,
+                statusTimestamp: submittedAt,
                 canRetry: true,
-                retryAttempts: retryInfo?.retryAttempts ?? (status === 'failed' ? 1 : 0),
+                retryAttempts: retryInfo?.retryAttempts ?? (providerStatus === 'failed' ? 1 : 0),
                 autoRetryStage: retryInfo?.autoRetryStage,
                 nextAutoRetryTime: retryInfo?.nextAutoRetryTime,
-                autoRetryStatus: retryInfo?.autoRetryStatus,
-                errorCode: status === 'failed' ? (item.failedDetail?.includes('Meta') ? 'META_QUALITY_RESTRICTION' : 'ERR_DELIVERY_FAILED') : undefined,
-                errorDescription: item.failedDetail || (status === 'failed' ? 'Message undeliverable.' : undefined),
-                finalText: item.finalText,
-            };
+                autoRetryStatus: watiStatus === 'replied' ? 'Staff Replied on WhatsApp' : retryInfo?.autoRetryStatus,
+                errorCode: errInfo?.errorCode,
+                errorDescription: errInfo?.errorDescription,
+                finalText: renderTemplateBodyWithParams(campaign.templateBody, rec.custom_params),
+            });
+        }
+    }
+    // 2. Also include live v1 tracked-number ad-hoc messages (without duplicating campaign records)
+    const rawItems = await watiService_js_1.WatiService.fetchLiveDeliveryReports(Array.from(trackedPhoneNumbers));
+    const HOSPITAL_GO_LIVE_DATE = '2026-11-21';
+    const broadcastItems = rawItems.filter((i) => {
+        const isBroadcast = i.eventType === 'broadcastMessage' || (i.eventDescription && i.eventDescription.includes('template'));
+        if (!isBroadcast)
+            return false;
+        if (i.created) {
+            const dStr = new Date(i.created).toISOString().slice(0, 10);
+            if (dStr < HOSPITAL_GO_LIVE_DATE)
+                return false;
+        }
+        return true;
+    });
+    const uniqueLatestMap = new Map();
+    for (const item of broadcastItems) {
+        const targetPhone = item.targetNumber || '';
+        const cleanPhone = targetPhone.replace(/[^0-9]/g, '').slice(-10);
+        const tmplMatch = item.eventDescription?.match(/"([^"]+)"/);
+        const templateName = tmplMatch ? tmplMatch[1] : 'aph_notice_url';
+        const key = `${cleanPhone}_${templateName}`;
+        const existing = uniqueLatestMap.get(key);
+        if (!existing || new Date(item.created).getTime() > new Date(existing.created).getTime()) {
+            uniqueLatestMap.set(key, item);
+        }
+    }
+    Array.from(uniqueLatestMap.values()).forEach((item, idx) => {
+        const targetPhone = item.targetNumber || '';
+        const cleanTargetDigits = targetPhone.replace(/[^0-9]/g, '').slice(-10);
+        const tmplMatch = item.eventDescription?.match(/"([^"]+)"/);
+        const templateName = tmplMatch ? tmplMatch[1] : 'aph_notice_url';
+        const matchingCampaign = campaignsStore.find((c) => c.id === item.campaignId ||
+            c.campaignId === item.campaignId ||
+            (c.templateName && c.templateName.toLowerCase() === templateName.toLowerCase()) ||
+            c.id === `cmp-${templateName}`);
+        const resolvedCampaignKey = matchingCampaign?.campaignId || matchingCampaign?.id || `cmp-${templateName}`;
+        if (seenCampaignRecipientKeys.has(`${resolvedCampaignKey}_${cleanTargetDigits}`)) {
+            return;
+        }
+        const emp = empByPhone.get(cleanTargetDigits);
+        const rawStatus = (item.statusString || 'DELIVERED').toLowerCase();
+        const status = rawStatus === 'read'
+            ? 'read'
+            : rawStatus === 'delivered'
+                ? 'delivered'
+                : rawStatus === 'failed'
+                    ? 'failed'
+                    : 'sent';
+        const submittedAt = formatIstTimestamp(item.created);
+        const retryInfo = status === 'failed' ? retryService_js_1.RetryService.getRetryInfo(item.id, item.created) : undefined;
+        const cleanTarget = targetPhone.startsWith('+') ? targetPhone : `+${targetPhone}`;
+        formatted.push({
+            id: item.id || `live-msg-${idx + 1}`,
+            campaignId: matchingCampaign?.id || matchingCampaign?.campaignId || `cmp-${templateName}`,
+            campaignName: matchingCampaign?.title || `APH: ${templateName.replace(/_/g, ' ').toUpperCase()}`,
+            employeeId: emp?.employeeId || `EMP-${cleanTargetDigits.slice(-4)}`,
+            employeeName: emp?.name || `Staff Member (${cleanTargetDigits.slice(0, 5)} •••)`,
+            maskedNumber: emp?.maskedNumber || `${cleanTarget.slice(0, 7)} ••••••`,
+            rawNumber: targetPhone,
+            templateName,
+            submittedAt,
+            providerStatus: status,
+            statusTimestamp: submittedAt,
+            canRetry: true,
+            retryAttempts: retryInfo?.retryAttempts ?? (status === 'failed' ? 1 : 0),
+            autoRetryStage: retryInfo?.autoRetryStage,
+            nextAutoRetryTime: retryInfo?.nextAutoRetryTime,
+            autoRetryStatus: retryInfo?.autoRetryStatus,
+            errorCode: status === 'failed' ? (item.failedDetail?.includes('Meta') ? 'META_QUALITY_RESTRICTION' : 'ERR_DELIVERY_FAILED') : undefined,
+            errorDescription: item.failedDetail || (status === 'failed' ? 'Message undeliverable.' : undefined),
+            finalText: item.finalText,
         });
-        // Sort newest first
-        formatted.sort((a, b) => new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime());
-        const sentCount = formatted.filter((m) => m.providerStatus === 'sent').length;
-        const deliveredCount = formatted.filter((m) => m.providerStatus === 'delivered' || m.providerStatus === 'read').length;
-        const readCount = formatted.filter((m) => m.providerStatus === 'read').length;
-        const failedCount = formatted.filter((m) => m.providerStatus === 'failed').length;
-        res.json({
-            success: true,
-            isLive: true,
-            source: 'WATI_LIVE_API',
-            count: formatted.length,
-            data: formatted,
-            summary: {
-                total: formatted.length,
-                sent: sentCount,
-                delivered: deliveredCount,
-                read: readCount,
-                failed: failedCount,
-                sentRate: formatted.length > 0 ? Math.round((sentCount / formatted.length) * 100) : 0,
-                deliveryRate: formatted.length > 0 ? Math.round((deliveredCount / formatted.length) * 100) : 100,
-                readRate: deliveredCount > 0 ? Math.round((readCount / deliveredCount) * 100) : 0,
-            },
+    });
+    // Sort newest first
+    formatted.sort((a, b) => new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime());
+    const sentCount = formatted.filter((m) => m.providerStatus === 'sent').length;
+    const deliveredCount = formatted.filter((m) => m.providerStatus === 'delivered' || m.providerStatus === 'read').length;
+    const readCount = formatted.filter((m) => m.providerStatus === 'read').length;
+    const failedCount = formatted.filter((m) => m.providerStatus === 'failed').length;
+    return {
+        success: true,
+        isLive: true,
+        source: 'WATI_LIVE_V3_API',
+        syncedAt: new Date().toISOString(),
+        count: formatted.length,
+        data: formatted,
+        summary: {
+            total: formatted.length,
+            sent: sentCount,
+            delivered: deliveredCount,
+            read: readCount,
+            failed: failedCount,
+            sentRate: formatted.length > 0 ? Math.round((sentCount / formatted.length) * 100) : 0,
+            deliveryRate: formatted.length > 0 ? Math.round((deliveredCount / formatted.length) * 100) : 100,
+            readRate: deliveredCount > 0 ? Math.round((readCount / deliveredCount) * 100) : 0,
+        },
+    };
+};
+const refreshLiveDeliveryCache = () => {
+    if (!liveDeliveryInFlight) {
+        liveDeliveryInFlight = buildLiveDeliveryPayload()
+            .then((payload) => {
+            liveDeliveryCache = { timestamp: Date.now(), payload };
+            return payload;
+        })
+            .finally(() => {
+            liveDeliveryInFlight = null;
         });
+    }
+    return liveDeliveryInFlight;
+};
+const warmLiveDeliveryCache = () => {
+    refreshLiveDeliveryCache()
+        .then((payload) => {
+        console.log(`[WATI v3 Warmup] Pre-loaded ${payload.count} live delivery records.`);
+    })
+        .catch((err) => {
+        console.warn('[WATI v3 Warmup] Non-fatal warmup error:', err?.message || err);
+    });
+};
+exports.warmLiveDeliveryCache = warmLiveDeliveryCache;
+const getDeliveryReports = async (req, res) => {
+    try {
+        const force = req.query.force === 'true' || req.query.refresh === 'true';
+        const now = Date.now();
+        if (!force && liveDeliveryCache) {
+            if (now - liveDeliveryCache.timestamp >= LIVE_DELIVERY_CACHE_TTL_MS) {
+                // Stale-while-revalidate: serve instantly and refresh from WATI in background
+                refreshLiveDeliveryCache().catch(() => { });
+            }
+            return res.json(liveDeliveryCache.payload);
+        }
+        const payload = await refreshLiveDeliveryCache();
+        res.json(payload);
     }
     catch (err) {
         console.error('[API Controller] Error generating live delivery reports:', err.message);
+        if (liveDeliveryCache) {
+            return res.json(liveDeliveryCache.payload);
+        }
         res.status(500).json({ success: false, message: 'Could not fetch live WATI delivery reports.' });
     }
 };

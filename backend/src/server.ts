@@ -8,6 +8,7 @@ import apiRoutes from './routes/apiRoutes.js';
 import { RetryService } from './services/retryService.js';
 import { VaatiReplyService } from './services/vaatiReplyService.js';
 import { handleShortlinkRedirect } from './controllers/shortlinkController.js';
+import { warmLiveDeliveryCache } from './controllers/apiController.js';
 
 const app = express();
 
@@ -59,6 +60,7 @@ async function startServer() {
   app.listen(ENV.PORT, () => {
     console.log(`[APH Connect Backend] Server running on http://localhost:${ENV.PORT}`);
     console.log(`[APH Connect Backend] Health endpoint available at http://localhost:${ENV.PORT}/api/health`);
+    warmLiveDeliveryCache();
   });
 }
 

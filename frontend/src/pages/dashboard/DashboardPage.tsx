@@ -71,18 +71,28 @@ export const DashboardPage: React.FC = () => {
 
   const loadDashboardTelemetry = useCallback(async (manual = false) => {
     if (manual) setIsRefreshing(true);
-    const headers = {
-      Authorization: `Bearer ${localStorage.getItem('token') || ''}`,
+
+    const fetchJsonSafe = async (url: string) => {
+      const token = localStorage.getItem('aph_auth_token') || localStorage.getItem('token') || '';
+      const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+      let res = await fetch(url, { headers });
+      if (res.status === 401 && token) {
+        localStorage.removeItem('token');
+        localStorage.removeItem('aph_auth_token');
+        res = await fetch(url);
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status} from ${url}`);
+      return res.json();
     };
 
     try {
       const [empRes, cmpRes, repRes, gwRes, modeRes, repliesRes] = await Promise.allSettled([
-        fetch('/api/employees', { headers }).then((r) => r.json()),
-        fetch('/api/campaigns', { headers }).then((r) => r.json()),
-        fetch('/api/reports/delivery', { headers }).then((r) => r.json()),
-        fetch('/api/gateway/status').then((r) => r.json()),
-        fetch('/api/system/mode').then((r) => r.json()),
-        fetch('/api/vaati/replies', { headers }).then((r) => r.json()),
+        fetchJsonSafe('/api/employees'),
+        fetchJsonSafe('/api/campaigns'),
+        fetchJsonSafe(manual ? '/api/reports/delivery?force=true' : '/api/reports/delivery'),
+        fetchJsonSafe('/api/gateway/status'),
+        fetchJsonSafe('/api/system/mode'),
+        fetchJsonSafe('/api/vaati/replies'),
       ]);
 
       if (empRes.status === 'fulfilled' && empRes.value?.success && Array.isArray(empRes.value.data)) {
@@ -232,9 +242,19 @@ export const DashboardPage: React.FC = () => {
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
               Hospital Communication Dashboard
             </h1>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              Live Data Connected
+            <span
+              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                employees.length > 0 || deliveryLogs.length > 0
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : 'bg-amber-50 text-amber-800 border-amber-200'
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full animate-pulse ${
+                  employees.length > 0 || deliveryLogs.length > 0 ? 'bg-emerald-500' : 'bg-amber-500'
+                }`}
+              />
+              {employees.length > 0 || deliveryLogs.length > 0 ? 'Live Data Connected' : isLoading ? 'Syncing Live Telemetry...' : 'API Reconnecting'}
             </span>
             {systemMode && (
               <span

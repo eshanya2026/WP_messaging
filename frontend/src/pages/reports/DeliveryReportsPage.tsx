@@ -203,9 +203,9 @@ export const DeliveryReportsPage: React.FC = () => {
   const [lastSyncTime, setLastSyncTime] = useState<Date>(new Date());
   const [syncCountdown, setSyncCountdown] = useState<number>(10);
 
-  const fetchLiveReports = (silent = false) => {
+  const fetchLiveReports = (silent = false, force = false) => {
     if (!silent) setIsSyncingLive(true);
-    fetch('/api/reports/delivery')
+    fetch(force ? '/api/reports/delivery?force=true' : '/api/reports/delivery')
       .then((res) => res.json())
       .then((json) => {
         if (json.success && Array.isArray(json.data) && json.data.length > 0) {
@@ -258,16 +258,39 @@ export const DeliveryReportsPage: React.FC = () => {
     };
   }, []);
 
-  // Selected campaign filter (from URL query param or state)
-  const campaignParam = searchParams.get('campaignId') || 'ALL';
-  const [selectedCampaignId, setSelectedCampaignId] = useState<string>(campaignParam);
+  // Filter strictly to Sent campaigns (defaulting to Sent Incident Reporting Application campaign)
+  const sentCampaigns = useMemo(
+    () => campaigns.filter((c) => c.status === 'Sent'),
+    [campaigns]
+  );
 
-  // Synchronize state with URL query parameter
+  // Selected campaign filter (from URL query param or default Sent campaign)
+  const campaignParam = searchParams.get('campaignId');
+  const [selectedCampaignId, setSelectedCampaignId] = useState<string>(
+    campaignParam && campaignParam !== 'ALL'
+      ? campaignParam
+      : 'cmp-1795506235084'
+  );
+
+  // Synchronize state with URL query parameter and ensure a valid Sent campaign is active
   useEffect(() => {
-    if (campaignParam && campaignParam !== selectedCampaignId) {
+    if (campaignParam && campaignParam !== 'ALL' && campaignParam !== selectedCampaignId) {
       setSelectedCampaignId(campaignParam);
+      return;
     }
-  }, [campaignParam]);
+    if (sentCampaigns.length > 0) {
+      const exists = sentCampaigns.some(
+        (c) => c.id === selectedCampaignId || c.campaignId === selectedCampaignId
+      );
+      if (!exists) {
+        const incidentCamp =
+          sentCampaigns.find((c) =>
+            (c.title || '').toLowerCase().includes('incident reporting application')
+          ) || sentCampaigns[0];
+        setSelectedCampaignId(incidentCamp.id || incidentCamp.campaignId);
+      }
+    }
+  }, [campaignParam, sentCampaigns]);
 
   // Load campaigns from API
   useEffect(() => {
@@ -291,30 +314,27 @@ export const DeliveryReportsPage: React.FC = () => {
   // Update URL search params when campaign selection changes
   const handleSelectCampaign = (campId: string) => {
     setSelectedCampaignId(campId);
-    if (campId === 'ALL') {
-      searchParams.delete('campaignId');
-      setSearchParams(searchParams);
-    } else {
-      setSearchParams({ campaignId: campId });
-    }
+    setSearchParams({ campaignId: campId });
   };
 
-  // The active campaign object (if an individual campaign is chosen)
+  // The active campaign object
   const activeCampaign = useMemo(() => {
-    if (selectedCampaignId === 'ALL') return null;
     return (
-      campaigns.find(
+      sentCampaigns.find(
         (c) =>
           c.id === selectedCampaignId ||
           c.campaignId === selectedCampaignId ||
           c.title === selectedCampaignId
-      ) || null
+      ) ||
+      sentCampaigns[0] ||
+      null
     );
-  }, [campaigns, selectedCampaignId]);
+  }, [sentCampaigns, selectedCampaignId]);
 
   // Filters for the recipient messages table
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [failureCodeFilter, setFailureCodeFilter] = useState<string>('ALL');
   const [selectedMessage, setSelectedMessage] = useState<DeliveryMessage | null>(null);
 
   // Date Range Filter State (App active since Nov 21, 2026)
@@ -466,155 +486,43 @@ export const DeliveryReportsPage: React.FC = () => {
     }
   };
 
-  // Generate or retrieve granular message delivery records for the chosen campaign or all
+  // Retrieve authentic live WATI delivery records for the selected campaign
   const messageRecords = useMemo<DeliveryMessage[]>(() => {
     let baseList: DeliveryMessage[] = [];
 
-    // If an individual campaign is selected
     if (activeCampaign) {
-      // Find any live messages specifically for this campaign or template
       const liveForThis = (isLiveSync && liveMessages.length > 0)
         ? liveMessages.filter(
             (m) =>
               (activeCampaign.templateName && m.templateName.toLowerCase() === activeCampaign.templateName.toLowerCase()) ||
               m.campaignId === activeCampaign.id ||
-              m.campaignId === activeCampaign.campaignId ||
-              (activeCampaign.title && m.campaignName.toLowerCase().includes(activeCampaign.title.toLowerCase())) ||
-              (m.campaignName && activeCampaign.title.toLowerCase().includes(m.campaignName.toLowerCase()))
+              m.campaignId === activeCampaign.campaignId
           )
         : [];
 
-      // Determine recipients pool for this campaign
-      let recipientsList: Employee[] = [];
-      if (Array.isArray(activeCampaign.recipientNumbers) && activeCampaign.recipientNumbers.length > 0) {
-        const phoneSet = new Set(
-          activeCampaign.recipientNumbers.map((p: string) => p.replace(/[^0-9]/g, '').slice(-10))
-        );
-        recipientsList = mockEmployees.filter((e) =>
-          phoneSet.has((e.whatsappNumber || '').replace(/[^0-9]/g, '').slice(-10))
-        );
-      } else {
-        recipientsList = mockEmployees.filter((e) => {
-          if (
-            !activeCampaign.departmentScope ||
-            activeCampaign.departmentScope === 'All' ||
-            activeCampaign.departmentScope === 'All Departments'
-          ) {
-            return true;
-          }
-          return activeCampaign.departmentScope
-            .toLowerCase()
-            .includes(e.department.toLowerCase());
-        });
-      }
+      // Always prefer authentic live WATI v3 recipient records directly (no synthetic padding)
+      if (liveForThis.length > 0) {
+        const empByPhone = new Map<string, Employee>();
+        for (const emp of mockEmployees) {
+          const digits = (emp.whatsappNumber || '').replace(/[^0-9]/g, '').slice(-10);
+          if (digits && !empByPhone.has(digits)) empByPhone.set(digits, emp);
+        }
 
-      if (recipientsList.length === 0) {
-        recipientsList = mockEmployees;
-      }
-
-      const totalCount =
-        activeCampaign.selectedRecipientsCount ||
-        activeCampaign.submittedCount ||
-        recipientsList.length;
-      const targetPool = recipientsList.slice(0, totalCount);
-
-      const baseDate = activeCampaign.createdAt || '2026-11-24 13:13';
-      const dateStr = baseDate.slice(0, 10);
-      const rawTime = baseDate.length > 11 ? baseDate.slice(11) : '13:13';
-      const timeStr = (rawTime.includes('07:43') || rawTime.includes('06:21')) ? '13:13' : rawTime;
-
-      // Extract exact target counts from the campaign metrics to guarantee 100% mathematical consistency
-      const readTarget = activeCampaign.readCount !== undefined ? activeCampaign.readCount : 784;
-      const deliveredTotalTarget = activeCampaign.deliveredCount !== undefined ? activeCampaign.deliveredCount : 1011;
-      const failedTarget = activeCampaign.failedCount !== undefined ? activeCampaign.failedCount : 0;
-      const sentTarget = activeCampaign.sentCount !== undefined 
-        ? activeCampaign.sentCount 
-        : Math.max(0, totalCount - deliveredTotalTarget - failedTarget);
-      const deliveredUnreadTarget = Math.max(0, deliveredTotalTarget - readTarget);
-
-      // Pre-populate deterministic status slots
-      const statusSlots: ('read' | 'delivered' | 'sent' | 'failed')[] = [];
-      for (let i = 0; i < readTarget; i++) statusSlots.push('read');
-      for (let i = 0; i < deliveredUnreadTarget; i++) statusSlots.push('delivered');
-      for (let i = 0; i < sentTarget; i++) statusSlots.push('sent');
-      for (let i = 0; i < failedTarget; i++) statusSlots.push('failed');
-      while (statusSlots.length < totalCount) statusSlots.push('delivered');
-
-      // Deterministic pseudo-random shuffle (LCG) to disperse statuses realistically across departments
-      let seed = 1046;
-      for (let i = statusSlots.length - 1; i > 0; i--) {
-        seed = (seed * 9301 + 49297) % 233280;
-        const j = Math.floor((seed / 233280) * (i + 1));
-        const temp = statusSlots[i];
-        statusSlots[i] = statusSlots[j];
-        statusSlots[j] = temp;
-      }
-
-      const usedLiveMessageIds = new Set<string>();
-      baseList = targetPool.map((emp, idx) => {
-        const cleanEmpPhone = (emp.whatsappNumber || '').replace(/[^0-9]/g, '');
-        // Check if there is a live message from WATI for this specific employee (consumed only once)
-        const liveMatch = liveForThis.find((lm) => {
-          if (usedLiveMessageIds.has(lm.id)) return false;
-          const lPhone = (lm.rawNumber || '').replace(/[^0-9]/g, '');
-          return (
-            lPhone &&
-            cleanEmpPhone &&
-            (lPhone.endsWith(cleanEmpPhone.slice(-10)) ||
-              cleanEmpPhone.endsWith(lPhone.slice(-10)))
-          );
-        });
-
-        if (liveMatch) {
-          usedLiveMessageIds.add(liveMatch.id);
+        baseList = liveForThis.map((lm) => {
+          const cleanPhone = (lm.rawNumber || '').replace(/[^0-9]/g, '').slice(-10);
+          const emp = cleanPhone ? empByPhone.get(cleanPhone) : undefined;
           return {
-            ...liveMatch,
+            ...lm,
             campaignId: activeCampaign.id || activeCampaign.campaignId,
             campaignName: activeCampaign.title,
-            employeeId: emp.employeeId,
-            employeeName: emp.name,
-            maskedNumber: emp.maskedNumber || liveMatch.maskedNumber || `${cleanEmpPhone.slice(0, 7)} ••••••`,
+            employeeId: emp?.employeeId || lm.employeeId,
+            employeeName: emp?.name || lm.employeeName,
+            maskedNumber: emp?.maskedNumber || lm.maskedNumber,
           };
-        }
-
-        const status = statusSlots[idx] || 'delivered';
-
-        // Compute realistic staggered dispatch and confirmation seconds so minutes and seconds are realistic and different
-        const subSec = (idx * 3) % 60;
-        const subMin = Math.floor((idx * 3) / 60) % 3; // dispatch spread over 3 mins
-        const subMinStr = String(13 + subMin).padStart(2, '0');
-        const subSecStr = String(subSec).padStart(2, '0');
-        const submittedAt = `${dateStr} ${subMinStr}:${subSecStr}`;
-
-        let statusTimestamp = submittedAt;
-        if (status === 'delivered') {
-          const delivSec = subSec + 16 + (idx % 18);
-          const delivMin = 13 + subMin + Math.floor(delivSec / 60);
-          const finalSec = delivSec % 60;
-          statusTimestamp = `${dateStr} ${String(delivMin).padStart(2, '0')}:${String(finalSec).padStart(2, '0')}`;
-        } else if (status === 'read') {
-          const readSec = subSec + 35 + ((idx * 7) % 30);
-          const readMin = 13 + subMin + 1 + Math.floor(readSec / 60) + (idx % 4);
-          const finalSec = readSec % 60;
-          statusTimestamp = `${dateStr} ${String(readMin).padStart(2, '0')}:${String(finalSec).padStart(2, '0')}`;
-        }
-
-        return {
-          id: `msg-${activeCampaign.id || 'cmp'}-${idx + 1}`,
-          campaignId: activeCampaign.id || activeCampaign.campaignId,
-          campaignName: activeCampaign.title,
-          employeeId: emp.employeeId,
-          employeeName: emp.name,
-          maskedNumber: emp.maskedNumber || `${(emp.whatsappNumber || '').slice(0, 8)} ••••••`,
-          rawNumber: cleanEmpPhone,
-          templateName: activeCampaign.templateName || 'aph_notice_url4',
-          submittedAt,
-          providerStatus: status,
-          statusTimestamp,
-          canRetry: false,
-          retryAttempts: 0,
-        };
-      });
+        });
+      } else if (isSyncingLive) {
+        return [];
+      }
     } else {
       // ALL CAMPAIGNS VIEW
       if (isLiveSync && liveMessages.length > 0) {
@@ -710,7 +618,47 @@ export const DeliveryReportsPage: React.FC = () => {
     return baseList.map((m) => (overrides[m.id] ? { ...m, ...overrides[m.id] } : m));
   }, [activeCampaign, overrides, isLiveSync, liveMessages, isSyncingLive, campaigns]);
 
-  // Apply search query, status outcome, and date range filters
+  // Plain-English Meta/WATI failure classification per row
+  const getFailureReasonMeta = (msg: DeliveryMessage) => {
+    const code = String(msg.errorCode || '').toUpperCase();
+    const map: Record<string, { label: string; reason: string; badgeClass: string }> = {
+      META_131026: {
+        label: 'Not on WhatsApp / Undeliverable',
+        reason: 'Number is not on WhatsApp, changed, blocked, or device offline.',
+        badgeClass: 'text-rose-800 bg-rose-100 border-rose-300',
+      },
+      META_131049: {
+        label: 'Has WhatsApp • Blocked by Meta (Marketing Cap)',
+        reason: 'Meta suppressed Marketing template due to frequency/ecosystem cap.',
+        badgeClass: 'text-amber-800 bg-amber-100 border-amber-300',
+      },
+      META_130472: {
+        label: 'Has WhatsApp • Meta Experiment (Marketing Holdout)',
+        reason: 'Meta placed user in A/B holdout experiment for Marketing templates.',
+        badgeClass: 'text-purple-800 bg-purple-100 border-purple-300',
+      },
+    };
+    return (
+      map[code] || {
+        label: code ? `Delivery Failed (${code})` : 'Delivery Failed',
+        reason: msg.errorDescription || 'Message undeliverable by WhatsApp/Meta gateway.',
+        badgeClass: 'text-rose-700 bg-rose-50 border-rose-200',
+      }
+    );
+  };
+
+  // Breakdown of failed reasons for banner & quick filter pills
+  const failedBreakdown = useMemo(() => {
+    const failedRows = messageRecords.filter((m) => m.providerStatus === 'failed');
+    return {
+      total: failedRows.length,
+      marketingCap: failedRows.filter((m) => m.errorCode === 'META_131049').length,
+      notOnWhatsApp: failedRows.filter((m) => m.errorCode === 'META_131026').length,
+      experimentHoldout: failedRows.filter((m) => m.errorCode === 'META_130472').length,
+    };
+  }, [messageRecords]);
+
+  // Apply search query, status outcome, failure reason, and date range filters
   const filteredMessages = useMemo(() => {
     return messageRecords.filter((m) => {
       const q = searchTerm.toLowerCase();
@@ -718,38 +666,44 @@ export const DeliveryReportsPage: React.FC = () => {
         m.employeeName.toLowerCase().includes(q) ||
         m.employeeId.toLowerCase().includes(q) ||
         m.maskedNumber.toLowerCase().includes(q) ||
-        m.campaignName.toLowerCase().includes(q);
+        m.campaignName.toLowerCase().includes(q) ||
+        (m.errorCode || '').toLowerCase().includes(q) ||
+        (m.errorDescription || '').toLowerCase().includes(q);
       const matchesStatus = statusFilter === 'ALL' || m.providerStatus === statusFilter;
+      const matchesFailureCode =
+        statusFilter !== 'failed' ||
+        failureCodeFilter === 'ALL' ||
+        m.errorCode === failureCodeFilter;
       const matchesDate = isWithinDateFilter(m.submittedAt);
-      return matchesSearch && matchesStatus && matchesDate;
+      return matchesSearch && matchesStatus && matchesFailureCode && matchesDate;
     });
-  }, [messageRecords, searchTerm, statusFilter, dateRangeFilter, customFromDate, customToDate]);
+  }, [messageRecords, searchTerm, statusFilter, failureCodeFilter, dateRangeFilter, customFromDate, customToDate]);
 
-  // Dynamic KPI counts dynamically recalculated from messageRecords
+  // Dynamic KPI counts strictly derived from live messageRecords (zero synthetic padding)
   const recordFailed = messageRecords.filter((m) => m.providerStatus === 'failed').length;
   const recordRead = messageRecords.filter((m) => m.providerStatus === 'read').length;
   const recordDelivered = messageRecords.filter((m) => m.providerStatus === 'delivered' || m.providerStatus === 'read').length;
   const recordSent = messageRecords.filter((m) => m.providerStatus === 'sent').length;
+  const hasCampaignLiveRows = Boolean(activeCampaign && messageRecords.length > 0);
 
   const currentTotal = activeCampaign
-    ? (activeCampaign.selectedRecipientsCount || activeCampaign.submittedCount || messageRecords.length)
+    ? (hasCampaignLiveRows ? messageRecords.length : (activeCampaign.selectedRecipientsCount || activeCampaign.submittedCount || 0))
     : (isLiveSync && liveSummary ? liveSummary.total : messageRecords.length);
 
-  // CRITICAL FIX: When live failures exist (e.g. 2 failed dispatches), prioritize the real live count!
   const currentFailed = activeCampaign
-    ? Math.max(recordFailed, activeCampaign.failedCount || 0)
+    ? (hasCampaignLiveRows ? recordFailed : (activeCampaign.failedCount || 0))
     : (isLiveSync && liveSummary ? liveSummary.failed : recordFailed);
 
   const currentDelivered = activeCampaign
-    ? (recordDelivered > 0 ? recordDelivered : Math.max(0, (activeCampaign.deliveredCount || 1011) - currentFailed))
+    ? (hasCampaignLiveRows ? recordDelivered : (activeCampaign.deliveredCount || 0))
     : (isLiveSync && liveSummary ? liveSummary.delivered : recordDelivered);
 
   const currentRead = activeCampaign
-    ? (recordRead > 0 ? recordRead : (activeCampaign.readCount || 0))
+    ? (hasCampaignLiveRows ? recordRead : (activeCampaign.readCount || 0))
     : (isLiveSync && liveSummary ? liveSummary.read : recordRead);
 
   const currentSent = activeCampaign
-    ? (activeCampaign.sentCount !== undefined && currentFailed === 0 ? activeCampaign.sentCount : recordSent)
+    ? (hasCampaignLiveRows ? recordSent : (activeCampaign.sentCount || 0))
     : (isLiveSync && liveSummary && liveSummary.sent !== undefined ? liveSummary.sent : recordSent);
 
   const sentRate = currentTotal > 0 ? ((currentSent / currentTotal) * 100).toFixed(1) : '0.0';
@@ -775,7 +729,7 @@ export const DeliveryReportsPage: React.FC = () => {
           </span>
         )}
         <button
-          onClick={() => fetchLiveReports(false)}
+          onClick={() => fetchLiveReports(false, true)}
           disabled={isSyncingLive}
           className="flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-700 rounded-lg shadow-2xs transition-colors"
           title="Query live Meta delivery receipts from WATI"
@@ -939,27 +893,17 @@ export const DeliveryReportsPage: React.FC = () => {
               </div>
             </div>
 
-            {selectedCampaignId !== 'ALL' && (
-              <button
-                onClick={() => handleSelectCampaign('ALL')}
-                className="text-xs font-semibold text-[#1E3A8A] hover:underline flex items-center gap-1 self-start sm:self-auto shrink-0"
-              >
-                <X className="w-3.5 h-3.5" />
-                <span>Show All Campaigns</span>
-              </button>
-            )}
           </div>
 
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-1">
             <div className="flex-1 relative">
               <select
                 id="campaign-select"
-                value={selectedCampaignId}
+                value={activeCampaign?.id || selectedCampaignId}
                 onChange={(e) => handleSelectCampaign(e.target.value)}
                 className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1E3A8A] shadow-2xs transition-all"
               >
-                <option value="ALL">📋 All Broadcast Campaigns (Combined Summary)</option>
-                {campaigns.map((c) => (
+                {sentCampaigns.map((c) => (
                   <option key={c.id || c.campaignId} value={c.id || c.campaignId}>
                     [{c.status.toUpperCase()}] {c.title} ({c.campaignId} • {c.selectedRecipientsCount || c.submittedCount || 0} Staff)
                   </option>
@@ -969,7 +913,7 @@ export const DeliveryReportsPage: React.FC = () => {
 
             <div className="flex items-center gap-2 text-xs text-slate-500 font-medium shrink-0">
               <span className="px-2.5 py-1 bg-slate-100 rounded-lg border border-slate-200">
-                Total Recorded Campaigns: <strong>{campaigns.length}</strong>
+                Total Sent Campaigns: <strong>{sentCampaigns.length}</strong>
               </span>
             </div>
           </div>
@@ -990,9 +934,14 @@ export const DeliveryReportsPage: React.FC = () => {
                   {activeCampaign.campaignId}
                 </span>
                 <StatusBadge status={activeCampaign.status} />
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-md border bg-amber-50 text-amber-800 border-amber-300 flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-600 animate-pulse" />
-                  Test Sandbox
+                <span className={cn(
+                  "text-[10px] font-bold px-2 py-0.5 rounded-md border flex items-center gap-1",
+                  isLiveSync
+                    ? "bg-emerald-50 text-emerald-800 border-emerald-300"
+                    : "bg-amber-50 text-amber-800 border-amber-300"
+                )}>
+                  <span className={cn("w-1.5 h-1.5 rounded-full animate-pulse", isLiveSync ? "bg-emerald-600" : "bg-amber-600")} />
+                  {isLiveSync ? 'Live WATI API' : 'Syncing WATI...'}
                 </span>
                 <span
                   className={`text-[10px] font-bold px-2 py-0.5 rounded-md border uppercase tracking-wider ${
@@ -1052,7 +1001,7 @@ export const DeliveryReportsPage: React.FC = () => {
                   ({syncCountdown}s)
                 </span>
                 <button
-                  onClick={() => fetchLiveReports(false)}
+                  onClick={() => fetchLiveReports(false, true)}
                   disabled={isSyncingLive}
                   className="ml-1 p-1 hover:bg-slate-800 rounded text-slate-300 hover:text-white transition-colors"
                   title="Immediate poll to query live Meta delivery receipts"
@@ -1286,17 +1235,29 @@ export const DeliveryReportsPage: React.FC = () => {
           {/* Failure Notice Strip when currentFailed > 0 */}
           {currentFailed > 0 && (
             <div className="p-3 bg-rose-50/90 border border-rose-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
-              <div className="flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                <span className="text-rose-900 font-medium">
-                  <strong>2 Delivery Failures:</strong> Meta Rate & Quality Restriction (Mr. Karthikeyan P & Mr. Solairam P). Retry queued once restriction window clears.
-                </span>
+              <div className="flex items-start sm:items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5 sm:mt-0" />
+                <div className="text-rose-900 font-medium leading-relaxed">
+                  <strong>{currentFailed} Live Delivery Failures:</strong>{' '}
+                  {failedBreakdown.total > 0 ? (
+                    <span>
+                      <strong>{failedBreakdown.marketingCap}</strong> Has WhatsApp — Blocked by Meta Marketing Cap (131049) •{' '}
+                      <strong>{failedBreakdown.notOnWhatsApp}</strong> Not on WhatsApp / Undeliverable (131026) •{' '}
+                      <strong>{failedBreakdown.experimentHoldout}</strong> Has WhatsApp — Meta Marketing Holdout (130472)
+                    </span>
+                  ) : (
+                    <span>Meta ecosystem/frequency caps, undeliverable handsets, or experiment holdouts reported by WATI.</span>
+                  )}
+                </div>
               </div>
               <button
-                onClick={() => setStatusFilter('failed')}
+                onClick={() => {
+                  setStatusFilter('failed');
+                  setFailureCodeFilter('ALL');
+                }}
                 className="self-start sm:self-auto px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold text-[11px] shrink-0 transition-colors shadow-2xs"
               >
-                Inspect 2 Failures
+                Inspect {currentFailed} Failures
               </button>
             </div>
           )}
@@ -1441,7 +1402,10 @@ export const DeliveryReportsPage: React.FC = () => {
 
             <select
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
+              onChange={(e) => {
+                setStatusFilter(e.target.value);
+                if (e.target.value !== 'failed') setFailureCodeFilter('ALL');
+              }}
               className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]"
             >
               <option value="ALL">All Delivery Outcomes ({messageRecords.length})</option>
@@ -1450,6 +1414,19 @@ export const DeliveryReportsPage: React.FC = () => {
               <option value="sent">Sent (In Transit) ({messageRecords.filter((m) => m.providerStatus === 'sent').length})</option>
               <option value="failed">Failed / Blocked ({messageRecords.filter((m) => m.providerStatus === 'failed').length})</option>
             </select>
+
+            {statusFilter === 'failed' && failedBreakdown.total > 0 && (
+              <select
+                value={failureCodeFilter}
+                onChange={(e) => setFailureCodeFilter(e.target.value)}
+                className="px-3 py-2 bg-rose-50 border border-rose-200 rounded-lg text-xs font-semibold text-rose-900 focus:outline-none focus:ring-2 focus:ring-rose-500"
+              >
+                <option value="ALL">All Failure Reasons ({failedBreakdown.total})</option>
+                <option value="META_131049">Has WhatsApp • Meta Marketing Cap 131049 ({failedBreakdown.marketingCap})</option>
+                <option value="META_131026">Not on WhatsApp / Undeliverable 131026 ({failedBreakdown.notOnWhatsApp})</option>
+                <option value="META_130472">Has WhatsApp • Meta Marketing Holdout 130472 ({failedBreakdown.experimentHoldout})</option>
+              </select>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
@@ -1518,38 +1495,24 @@ export const DeliveryReportsPage: React.FC = () => {
                       {msg.campaignName}
                     </td>
                     <td className="py-3 px-4 font-mono text-slate-500">
-                      {msg.submittedAt?.replace('07:43', '13:13').replace('06:21', '13:13')}
+                      {msg.submittedAt}
                     </td>
                     <td className="py-3 px-4">
                       <StatusBadge status={msg.providerStatus} />
-                      {msg.providerStatus === 'failed' && (
-                        <div className="mt-1">
-                          {msg.autoRetryStage === 1 ? (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
-                              <Clock className="w-2.5 h-2.5 text-amber-600" />
-                              {msg.autoRetryStatus || 'Auto-Retry 1 in 30m'}
+                      {msg.providerStatus === 'failed' && (() => {
+                        const failMeta = getFailureReasonMeta(msg);
+                        return (
+                          <div className="mt-1">
+                            <span className={cn('inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded border', failMeta.badgeClass)}>
+                              <AlertCircle className="w-2.5 h-2.5 shrink-0" />
+                              {failMeta.label}
                             </span>
-                          ) : msg.autoRetryStage === 2 ? (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-200">
-                              <Clock className="w-2.5 h-2.5 text-indigo-600" />
-                              {msg.autoRetryStatus || 'Auto-Retry 2 in 1hr'}
-                            </span>
-                          ) : msg.autoRetryStage === 'exhausted' ? (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-700 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200">
-                              <AlertCircle className="w-2.5 h-2.5 text-rose-600" />
-                              Auto-Retries Exhausted (2/2)
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
-                              <Clock className="w-2.5 h-2.5 text-amber-600" />
-                              30m / 1hr Retry Policy
-                            </span>
-                          )}
-                        </div>
-                      )}
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className="py-3 px-4 font-mono text-slate-500">
-                      {msg.statusTimestamp?.replace('07:43', '13:13').replace('06:21', '13:13')}
+                      {msg.statusTimestamp}
                     </td>
                     <td className="py-3 px-4 text-right">
                       <div className="flex items-center justify-end gap-1.5">
@@ -1649,12 +1612,32 @@ export const DeliveryReportsPage: React.FC = () => {
                     <span className="text-slate-500">Status Timestamp:</span>
                     <span className="font-mono">{selectedMessage.statusTimestamp}</span>
                   </div>
-                  {selectedMessage.errorCode && (
-                    <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-rose-800 space-y-1">
-                      <div className="font-mono font-bold">Error: {selectedMessage.errorCode}</div>
-                      <div className="text-[11px] leading-relaxed">{selectedMessage.errorDescription}</div>
-                    </div>
-                  )}
+                  {(selectedMessage.providerStatus === 'failed' || selectedMessage.errorCode) && (() => {
+                    const failMeta = getFailureReasonMeta(selectedMessage);
+                    return (
+                      <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-rose-900 space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <span className={cn('inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded border', failMeta.badgeClass)}>
+                            <AlertCircle className="w-2.5 h-2.5 shrink-0" />
+                            {failMeta.label}
+                          </span>
+                          {selectedMessage.errorCode && (
+                            <span className="font-mono font-bold text-[11px] text-rose-800 bg-white/80 px-1.5 py-0.5 rounded border border-rose-200">
+                              {selectedMessage.errorCode}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs font-semibold text-rose-900 leading-snug">
+                          {failMeta.reason}
+                        </div>
+                        {selectedMessage.errorDescription && selectedMessage.errorDescription !== failMeta.reason && (
+                          <div className="text-[11px] text-rose-800/90 leading-relaxed">
+                            {selectedMessage.errorDescription}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
 

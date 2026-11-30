@@ -1064,10 +1064,15 @@
     "createdAt": "2026-11-24 13:13",
     "status": "Sent",
     "submittedCount": 1046,
-    "deliveredCount": 1011,
-    "readCount": 784,
-    "failedCount": 0,
+    "deliveredCount": 866,
+    "readCount": 783,
+    "failedCount": 164,
     "priority": "Normal",
-    "sentCount": 35
+    "sentCount": 16,
+    "watiBroadcastIds": [
+      "6b05403ccd76e7844c1b4221",
+      "6b05403df52adc62d06671bd",
+      "6b05403eaa50b39f8419b689"
+    ]
   }
 ]

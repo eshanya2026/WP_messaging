@@ -13,6 +13,7 @@ const apiRoutes_js_1 = __importDefault(require("./routes/apiRoutes.js"));
 const retryService_js_1 = require("./services/retryService.js");
 const vaatiReplyService_js_1 = require("./services/vaatiReplyService.js");
 const shortlinkController_js_1 = require("./controllers/shortlinkController.js");
+const apiController_js_1 = require("./controllers/apiController.js");
 const app = (0, express_1.default)();
 // Security and utility middleware
 app.use((0, helmet_1.default)());
@@ -55,6 +56,7 @@ async function startServer() {
     app.listen(env_js_1.ENV.PORT, () => {
         console.log(`[APH Connect Backend] Server running on http://localhost:${env_js_1.ENV.PORT}`);
         console.log(`[APH Connect Backend] Health endpoint available at http://localhost:${env_js_1.ENV.PORT}/api/health`);
+        (0, apiController_js_1.warmLiveDeliveryCache)();
     });
 }
 startServer();
