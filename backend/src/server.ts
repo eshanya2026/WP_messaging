@@ -7,6 +7,7 @@ import { connectDB } from './config/db.js';
 import apiRoutes from './routes/apiRoutes.js';
 import { RetryService } from './services/retryService.js';
 import { VaatiReplyService } from './services/vaatiReplyService.js';
+import { VaatiService } from './services/vaatiService.js';
 import { handleShortlinkRedirect } from './controllers/shortlinkController.js';
 import { warmLiveDeliveryCache } from './controllers/apiController.js';
 
@@ -55,6 +56,7 @@ app.use((err: any, req: express.Request, res: express.Response, next: express.Ne
 // Start listening
 async function startServer() {
   await connectDB();
+  await VaatiService.initPersistedState();
   RetryService.init();
   VaatiReplyService.initAutoSync();
   app.listen(ENV.PORT, () => {

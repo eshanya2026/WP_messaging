@@ -1,5 +1,8 @@
 import { ENV } from '../config/env.js';
+import { getRedisClient } from '../config/redis.js';
 import { toWatiDigits } from '../utils/phoneUtils.js';
+
+const VAATI_ENABLED_REDIS_KEY = 'aph_connect:vaati_enabled';
 
 export type VaatiMessageType = 'text' | 'url_text' | 'image_text' | 'pdf_text' | 'poll';
 
@@ -52,7 +55,23 @@ export class VaatiService {
   private static endpoint = (ENV as any).VAATI_API_ENDPOINT || 'https://3001-agq5mu2udnuf7vw22ngl3q4tnq.instabox.tech';
   private static apiKey = (ENV as any).VAATI_API_KEY || '1e7312becddd4c639d10688ec7267aa9';
   private static defaultSession = (ENV as any).VAATI_SESSION || 'tenant_efs';
-  private static isVaatiEnabled: boolean = true;
+  private static isVaatiEnabled: boolean = ENV.VAATI_ENABLED;
+  private static stateInitialized: boolean = false;
+
+  public static async initPersistedState(): Promise<void> {
+    if (this.stateInitialized) return;
+    this.stateInitialized = true;
+    try {
+      const redis = getRedisClient();
+      const saved = await redis.get(VAATI_ENABLED_REDIS_KEY);
+      if (saved === 'true' || saved === 'false') {
+        this.isVaatiEnabled = saved === 'true';
+        console.log(`[VAATI Service] Restored persisted gateway state from Redis: isEnabled = ${this.isVaatiEnabled}`);
+      }
+    } catch (err: any) {
+      console.warn('[VAATI Service] Could not load persisted state from Redis, using ENV:', err?.message || err);
+    }
+  }
 
   public static isEnabled(): boolean {
     return this.isVaatiEnabled;
@@ -61,6 +80,14 @@ export class VaatiService {
   public static setEnabled(enabled: boolean): void {
     this.isVaatiEnabled = enabled;
     console.log(`[VAATI Service] Gateway state changed: isEnabled = ${enabled}`);
+    try {
+      const redis = getRedisClient();
+      redis.set(VAATI_ENABLED_REDIS_KEY, String(enabled)).catch((err: any) => {
+        console.warn('[VAATI Service] Failed to persist gateway state to Redis:', err?.message || err);
+      });
+    } catch (err: any) {
+      console.warn('[VAATI Service] Redis unavailable for state persistence:', err?.message || err);
+    }
   }
 
   /**

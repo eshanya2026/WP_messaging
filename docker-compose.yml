@@ -8,7 +8,7 @@ services:
     depends_on:
       - backend
     ports:
-      - "${FRONTEND_PORT:-1025}:80"
+      - "${FRONTEND_PORT:-1023}:80"
 
   backend:
     build:
@@ -22,14 +22,14 @@ services:
       redis:
         condition: service_healthy
     ports:
-      - "${BACKEND_PORT:-2025}:2025"
+      - "${BACKEND_PORT:-2023}:2023"
     env_file:
       - ./backend/.env
     environment:
-      PORT: 2025
+      PORT: 2023
       NODE_ENV: production
-      MONGO_URI: mongodb://mongo:3025/ewccms_mapims
-      REDIS_URL: redis://redis:6379
+      MONGO_URI: mongodb://mongo:3023/ewccms_mapims
+      REDIS_URL: redis://redis:4023
     volumes:
       - ./backend/src/data:/app/src/data
 
@@ -37,13 +37,13 @@ services:
     image: mongo:7
     container_name: aph-connect-mongo
     restart: unless-stopped
-    command: ["mongod", "--port", "3025", "--bind_ip_all"]
+    command: ["mongod", "--port", "3023", "--bind_ip_all"]
     ports:
-      - "${MONGO_PORT:-3025}:3025"
+      - "${MONGO_PORT:-3023}:3023"
     volumes:
       - mongo_data:/data/db
     healthcheck:
-      test: ["CMD", "mongosh", "--port", "3025", "--eval", "db.adminCommand('ping')"]
+      test: ["CMD", "mongosh", "--port", "3023", "--eval", "db.adminCommand('ping')"]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -53,12 +53,13 @@ services:
     image: redis:7-alpine
     container_name: aph-connect-redis
     restart: unless-stopped
-    expose:
-      - "6379"
+    command: ["redis-server", "--port", "4023"]
+    ports:
+      - "${REDIS_PORT:-4023}:4023"
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD", "redis-cli", "-p", "4023", "ping"]
       interval: 15s
       timeout: 5s
       retries: 5
