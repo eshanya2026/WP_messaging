@@ -187,7 +187,7 @@ export const Topbar: React.FC<TopbarProps> = ({
           </button>
 
           {showNotifications && (
-            <div className="absolute right-0 mt-2 w-80 bg-white rounded-xl shadow-xl border border-slate-200 py-2 z-50 animate-in fade-in zoom-in-95 duration-150">
+            <div className="absolute right-0 mt-2 w-[min(20rem,calc(100vw-1.5rem))] bg-white rounded-xl shadow-xl border border-slate-200 py-2 z-50 animate-in fade-in zoom-in-95 duration-150">
               <div className="px-4 py-2 border-b border-slate-100 flex items-center justify-between gap-2">
                 <h4 className="text-xs font-bold text-slate-800">Operational Alerts</h4>
                 <div className="flex items-center gap-2">

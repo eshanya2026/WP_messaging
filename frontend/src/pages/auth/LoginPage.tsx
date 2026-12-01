@@ -57,11 +57,11 @@ export const LoginPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#F5F7FB] flex flex-col justify-center py-10 px-4 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-[#F5F7FB] flex flex-col justify-center py-4 sm:py-10 px-3 sm:px-6 lg:px-8">
       {/* Container */}
-      <div className="max-w-4xl w-full mx-auto grid grid-cols-1 lg:grid-cols-12 bg-white rounded-3xl shadow-xl border border-slate-200/90 overflow-hidden">
+      <div className="max-w-4xl w-full mx-auto grid grid-cols-1 lg:grid-cols-12 bg-white rounded-2xl sm:rounded-3xl shadow-xl border border-slate-200/90 overflow-hidden">
         {/* Left Side: Hospital Branding & Clean Minimalist Panel (5 cols on lg) */}
-        <div className="lg:col-span-5 bg-gradient-to-br from-[#172554] via-[#1E3A8A] to-[#059669] p-8 sm:p-10 text-white flex flex-col justify-between relative overflow-hidden">
+        <div className="lg:col-span-5 bg-gradient-to-br from-[#172554] via-[#1E3A8A] to-[#059669] p-6 sm:p-10 text-white flex flex-col justify-between relative overflow-hidden">
           {/* Subtle background hospital pattern circles */}
           <div className="absolute -top-16 -left-16 w-56 h-56 rounded-full bg-white/5 blur-2xl pointer-events-none" />
           <div className="absolute -bottom-16 -right-16 w-56 h-56 rounded-full bg-[#059669]/30 blur-2xl pointer-events-none" />
@@ -101,7 +101,7 @@ export const LoginPage: React.FC = () => {
         </div>
 
         {/* Right Side: Sign-In Form (7 cols on lg) */}
-        <div className="lg:col-span-7 p-8 sm:p-10 flex flex-col justify-between">
+        <div className="lg:col-span-7 p-6 sm:p-10 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between">
               <div>

@@ -593,7 +593,7 @@ export const SimpleNavbar: React.FC = () => {
               </button>
 
               {showNotifications && (
-                <div className="absolute right-0 mt-2 w-80 bg-white rounded-2xl shadow-xl border border-slate-200 py-2 z-50 animate-in fade-in zoom-in-95 duration-150">
+                <div className="absolute right-0 mt-2 w-[min(20rem,calc(100vw-1.5rem))] bg-white rounded-2xl shadow-xl border border-slate-200 py-2 z-50 animate-in fade-in zoom-in-95 duration-150">
                   <div className="px-4 py-2 border-b border-slate-100 flex items-center justify-between gap-2">
                     <h4 className="text-xs font-bold text-slate-800">Operational Alerts</h4>
                     <div className="flex items-center gap-2">
@@ -666,7 +666,7 @@ export const SimpleNavbar: React.FC = () => {
             <button
               type="button"
               onClick={toggleFullscreen}
-              className="p-2 text-slate-500 hover:text-[#1E3A8A] hover:bg-slate-100 rounded-xl transition-colors"
+              className="hidden sm:inline-flex p-2 text-slate-500 hover:text-[#1E3A8A] hover:bg-slate-100 rounded-xl transition-colors"
               title={isFullscreen ? 'Exit Full Screen' : 'Enter Full Screen'}
               aria-label={isFullscreen ? 'Exit Full Screen' : 'Enter Full Screen'}
             >
