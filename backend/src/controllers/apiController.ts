@@ -19,24 +19,28 @@ const hospitalUsers = [
     name: 'Super Admin',
     email: 'superadmin@mapims.org',
     role: 'Super Admin',
+    password: process.env.SUPERADMIN_PASSWORD || 'mapims2026',
   },
   {
     id: 'u-hr',
     name: 'Hospital HR Head',
     email: 'hr@mapims.org',
     role: 'HR',
+    password: process.env.HR_PASSWORD || 'mapims2026',
   },
   {
     id: 'u-ms',
     name: 'Dr. S. Kumar (Medical Superintendent)',
     email: 'ms@mapims.org',
     role: 'MS',
+    password: process.env.MS_PASSWORD || 'mapims2026',
   },
   {
     id: 'u-md',
     name: 'Dr. T. Ramesh (Managing Director)',
     email: 'md@mapims.org',
     role: 'MD',
+    password: process.env.MD_PASSWORD || 'mapims2026',
   },
 ];
 
@@ -165,17 +169,23 @@ export let auditLogsStore: any[] = [
 // 1. Auth Controller
 export const login = (req: Request, res: Response) => {
   const { email, password } = req.body;
-  if (!email) {
-    return res.status(400).json({ success: false, message: 'Official hospital email is required.' });
+  if (!email || !password) {
+    return res.status(400).json({ success: false, message: 'Official hospital email and password are required.' });
   }
 
-  const user = hospitalUsers.find(
-    (u) => u.email.toLowerCase() === email.trim().toLowerCase()
-  ) || {
-    id: `u-${Date.now()}`,
-    name: email.split('@')[0],
-    email: email.trim(),
-    role: 'Super Admin',
+  const matched = hospitalUsers.find(
+    (u) => u.email.toLowerCase() === String(email).trim().toLowerCase()
+  );
+
+  if (!matched || matched.password !== String(password)) {
+    return res.status(401).json({ success: false, message: 'Invalid official email or password.' });
+  }
+
+  const user = {
+    id: matched.id,
+    name: matched.name,
+    email: matched.email,
+    role: matched.role,
   };
 
   const token = jwt.sign(
