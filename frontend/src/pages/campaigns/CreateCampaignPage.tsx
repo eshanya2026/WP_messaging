@@ -99,7 +99,7 @@ export const CreateCampaignPage: React.FC = () => {
 
   // Gateway Selection & Health State (WATI vs VAATI)
   const [selectedGateway, setSelectedGateway] = useState<'WATI' | 'VAATI'>(
-    urlGateway === 'VAATI' ? 'VAATI' : initialDraft?.gateway || 'VAATI'
+    urlGateway === 'VAATI' ? 'VAATI' : initialDraft?.gateway || 'WATI'
   );
   const [vaatiTemplates, setVaatiTemplates] = useState<any[]>([]);
   const [vaatiMessageType, setVaatiMessageType] = useState<VaatiMessageType>('text');
@@ -153,6 +153,12 @@ export const CreateCampaignPage: React.FC = () => {
   useEffect(() => {
     fetchGatewayStatus();
   }, []);
+
+  useEffect(() => {
+    if (gatewayStatus && !gatewayStatus.isVaatiEnabled && selectedGateway === 'VAATI') {
+      setSelectedGateway('WATI');
+    }
+  }, [gatewayStatus, selectedGateway]);
 
   const handleToggleVaati = async (enable: boolean) => {
     setIsTogglingGateway(true);
@@ -262,7 +268,9 @@ export const CreateCampaignPage: React.FC = () => {
             );
             if (found) {
               setSelectedTemplateId(found.id);
-              setSelectedGateway('VAATI');
+              if (gatewayStatus?.isVaatiEnabled) {
+                setSelectedGateway('VAATI');
+              }
               const resolvedType: VaatiMessageType =
                 found.messageType ||
                 (Array.isArray(found.pollOptions) && found.pollOptions.length >= 2 ? 'poll' : 'text');
@@ -405,7 +413,11 @@ export const CreateCampaignPage: React.FC = () => {
       (vt) => vt.id === newTmplId || vt.name === newTmplId
     );
     if (vaatiMatch) {
-      setSelectedGateway('VAATI');
+      if (gatewayStatus?.isVaatiEnabled) {
+        setSelectedGateway('VAATI');
+      } else {
+        setSelectedGateway('WATI');
+      }
       const resolvedType: VaatiMessageType =
         vaatiMatch.messageType ||
         (Array.isArray(vaatiMatch.pollOptions) && vaatiMatch.pollOptions.length >= 2 ? 'poll' : 'text');

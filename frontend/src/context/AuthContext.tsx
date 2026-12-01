@@ -29,7 +29,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
     const val = localStorage.getItem('aph_logged_in') ?? localStorage.getItem('ewccms_logged_in');
-    return val !== 'false';
+    return val === 'true';
   });
 
   const setCurrentUser = (user: User) => {
@@ -42,53 +42,52 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     password?: string
   ): Promise<{ success: boolean; message?: string }> => {
     const cleanEmail = email.trim().toLowerCase();
-
-    // Look for existing user in mock data
-    const matchedUser = mockUsers.find((u) => u.email.toLowerCase() === cleanEmail);
-
-    if (matchedUser) {
-      const loggedUser = {
-        ...matchedUser,
-        lastLogin: new Date().toISOString().replace('T', ' ').slice(0, 19),
+    if (!cleanEmail.includes('@')) {
+      return {
+        success: false,
+        message: 'Please provide a valid official hospital email address.',
       };
-      setCurrentUser(loggedUser);
-      setIsAuthenticated(true);
-      localStorage.setItem('aph_logged_in', 'true');
-      return { success: true };
     }
 
-    // Allow any valid email to sign in as staff
-    if (cleanEmail.includes('@')) {
-      let role: UserRole = 'HR';
-      if (cleanEmail.startsWith('superadmin')) role = 'Super Admin';
-      else if (cleanEmail.startsWith('ms')) role = 'MS';
-      else if (cleanEmail.startsWith('md')) role = 'MD';
-      else if (cleanEmail.startsWith('hr')) role = 'HR';
-
-      const customUser: User = {
-        id: `u-${Date.now()}`,
-        name: cleanEmail.split('@')[0].replace(/[._]/g, ' '),
-        email: cleanEmail,
-        role,
-        active: true,
-        lastLogin: new Date().toISOString().replace('T', ' ').slice(0, 19),
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: cleanEmail, password }),
+      });
+      const json = await res.json();
+      if (res.ok && json.success && json.token && json.user) {
+        localStorage.setItem('token', json.token);
+        const loggedUser: User = {
+          id: json.user.id,
+          name: json.user.name,
+          email: json.user.email,
+          role: json.user.role as UserRole,
+          active: true,
+          lastLogin: new Date().toISOString().replace('T', ' ').slice(0, 19),
+        };
+        setCurrentUser(loggedUser);
+        setIsAuthenticated(true);
+        localStorage.setItem('aph_logged_in', 'true');
+        return { success: true };
+      }
+      return {
+        success: false,
+        message: json.message || 'Authentication failed.',
       };
-      setCurrentUser(customUser);
-      setIsAuthenticated(true);
-      localStorage.setItem('aph_logged_in', 'true');
-      return { success: true };
+    } catch {
+      return {
+        success: false,
+        message: 'Unable to reach authentication service.',
+      };
     }
-
-    return {
-      success: false,
-      message: 'Please provide a valid official hospital email address.',
-    };
   };
 
   const logout = () => {
     setIsAuthenticated(false);
     localStorage.setItem('aph_logged_in', 'false');
     localStorage.removeItem('aph_auth_user');
+    localStorage.removeItem('token');
   };
 
   const switchRole = (role: UserRole) => {

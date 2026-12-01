@@ -3,6 +3,7 @@ import path from 'path';
 import { Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import { ENV } from '../config/env.js';
+import { getRedisClient } from '../config/redis.js';
 import { AuthRequest } from '../middleware/auth.js';
 import { WatiService } from '../services/watiService.js';
 import { VaatiService, VaatiMessageType } from '../services/vaatiService.js';
@@ -45,6 +46,20 @@ const hospitalUsers = [
 // In TEST MODE: All live dispatches (test send, bulk broadcasts, and retries) are strictly routed
 // to authorized test handsets (+91 95513 82296) to protect hospital staff from test traffic.
 export let IS_TEST_MODE = true;
+const TEST_MODE_REDIS_KEY = 'aph_connect:is_test_mode';
+
+export const initSystemModeState = async (): Promise<void> => {
+  try {
+    const redis = getRedisClient();
+    const saved = await redis.get(TEST_MODE_REDIS_KEY);
+    if (saved === 'true' || saved === 'false') {
+      IS_TEST_MODE = saved === 'true';
+      console.log(`[System Mode] Restored persisted mode from Redis: ${IS_TEST_MODE ? 'TEST' : 'LIVE'}`);
+    }
+  } catch (err: any) {
+    console.warn('[System Mode] Could not load persisted mode from Redis:', err?.message || err);
+  }
+};
 export const AUTHORIZED_TEST_PHONES = ['919551382296', '917200504251', '9551382296', '7200504251'];
 export const PRIMARY_TEST_PHONE = '919551382296';
 
@@ -1674,6 +1689,10 @@ export const setSystemMode = (req: AuthRequest, res: Response) => {
     IS_TEST_MODE = mode.toUpperCase() === 'TEST';
   }
   console.log(`[System Mode] Switched to: ${IS_TEST_MODE ? 'TEST MODE (Safe Sandbox)' : 'LIVE PRODUCTION'}`);
+  try {
+    const redis = getRedisClient();
+    redis.set(TEST_MODE_REDIS_KEY, String(IS_TEST_MODE)).catch(() => {});
+  } catch {}
   res.json({
     success: true,
     isTestMode: IS_TEST_MODE,

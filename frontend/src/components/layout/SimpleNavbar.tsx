@@ -39,6 +39,7 @@ import {
 } from 'lucide-react';
 import { cn } from '../../utils/cn';
 import { useAuth } from '../../context/AuthContext';
+import { useToast } from '../../context/ToastContext';
 import { useOperationalAlerts } from '../../hooks/useOperationalAlerts';
 import { UserRole } from '../../types';
 
@@ -64,6 +65,7 @@ export const SimpleNavbar: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const { currentUser, logout } = useAuth();
+  const { success, error: showError, warning } = useToast();
   const { alerts, unreadCount, readIds, refresh: refreshAlerts, markAsRead, markAllRead } =
     useOperationalAlerts();
 
@@ -72,6 +74,59 @@ export const SimpleNavbar: React.FC = () => {
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isTestMode, setIsTestMode] = useState<boolean>(true);
+  const [isTogglingTestMode, setIsTogglingTestMode] = useState<boolean>(false);
+
+  useEffect(() => {
+    fetch('/api/system/mode')
+      .then((res) => res.json())
+      .then((json) => {
+        if (json?.success && typeof json.isTestMode === 'boolean') {
+          setIsTestMode(json.isTestMode);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleToggleTestMode = async () => {
+    if (currentUser.role !== 'Super Admin' || isTogglingTestMode) return;
+    const nextTestMode = !isTestMode;
+    if (
+      !nextTestMode &&
+      !window.confirm(
+        'Switch to LIVE PRODUCTION MODE? Bulk broadcasts will be sent to real hospital staff instead of the test handset.'
+      )
+    ) {
+      return;
+    }
+    setIsTogglingTestMode(true);
+    try {
+      const res = await fetch('/api/system/mode', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${localStorage.getItem('token') || ''}`,
+        },
+        body: JSON.stringify({ isTestMode: nextTestMode }),
+      });
+      const json = await res.json();
+      if (res.ok && json.success) {
+        setIsTestMode(Boolean(json.isTestMode));
+        refreshAlerts();
+        if (json.isTestMode) {
+          success('Test Mode ON', json.message);
+        } else {
+          warning('Live Production Mode ON', json.message);
+        }
+      } else {
+        showError('Mode Switch Failed', json.message || 'Could not update system mode.');
+      }
+    } catch (err: any) {
+      showError('Network Error', err.message || 'Failed to update system mode.');
+    } finally {
+      setIsTogglingTestMode(false);
+    }
+  };
 
   // Sync fullscreen state with native browser event
   useEffect(() => {
@@ -486,8 +541,39 @@ export const SimpleNavbar: React.FC = () => {
             })}
           </nav>
 
-          {/* Right: Alerts & Profile */}
+          {/* Right: Super Admin Test Mode, Alerts & Profile */}
           <div className="flex items-center gap-2 sm:gap-3">
+            {currentUser.role === 'Super Admin' && (
+              <button
+                type="button"
+                disabled={isTogglingTestMode}
+                onClick={handleToggleTestMode}
+                title={
+                  isTestMode
+                    ? 'Test Mode is ON (safe sandbox). Click to switch to LIVE mode.'
+                    : 'LIVE Production Mode is active. Click to turn Test Mode ON.'
+                }
+                className={cn(
+                  'flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-all cursor-pointer shadow-2xs',
+                  isTestMode
+                    ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
+                    : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300',
+                  isTogglingTestMode && 'opacity-60 cursor-wait'
+                )}
+              >
+                <span
+                  className={cn(
+                    'w-2 h-2 rounded-full',
+                    isTestMode ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500'
+                  )}
+                />
+                <span className="hidden sm:inline">
+                  {isTestMode ? 'Test Mode: ON' : 'Test Mode: OFF (Live)'}
+                </span>
+                <span className="sm:hidden">{isTestMode ? 'TEST' : 'LIVE'}</span>
+              </button>
+            )}
+
             {/* Notifications Alert Bell */}
             <div ref={notifRef} className="relative">
               <button
