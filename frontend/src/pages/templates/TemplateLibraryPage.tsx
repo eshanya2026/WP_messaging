@@ -43,6 +43,8 @@ export const TemplateLibraryPage: React.FC = () => {
   // Template deletion & trash state
   const [templateToDelete, setTemplateToDelete] = useState<WhatsAppTemplate | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [templateToPurge, setTemplateToPurge] = useState<WhatsAppTemplate | null>(null);
+  const [isPurging, setIsPurging] = useState(false);
   const [restoringId, setRestoringId] = useState<string | null>(null);
 
   // Separate active and trashed templates
@@ -58,7 +60,7 @@ export const TemplateLibraryPage: React.FC = () => {
           setTemplates(json.data);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   // Soft-delete: Move template to Trash (safeguarding past sent message records and delivery reports)
@@ -74,6 +76,7 @@ export const TemplateLibraryPage: React.FC = () => {
           method: 'DELETE',
           headers: {
             'Content-Type': 'application/json',
+            Authorization: `Bearer ${localStorage.getItem('token') || ''}`,
           },
         }
       );
@@ -83,11 +86,11 @@ export const TemplateLibraryPage: React.FC = () => {
           prev.map((t) =>
             t.id === templateToDelete.id || t.name === templateToDelete.name
               ? {
-                  ...t,
-                  isDeleted: true,
-                  inTrash: true,
-                  deletedAt: new Date().toISOString().replace('T', ' ').slice(0, 19),
-                }
+                ...t,
+                isDeleted: true,
+                inTrash: true,
+                deletedAt: new Date().toISOString().replace('T', ' ').slice(0, 19),
+              }
               : t
           )
         );
@@ -112,7 +115,10 @@ export const TemplateLibraryPage: React.FC = () => {
     try {
       const res = await fetch(`/api/templates/${encodeURIComponent(tmpl.id)}/restore`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${localStorage.getItem('token') || ''}`,
+        },
       });
       const json = await res.json();
       if (json.success) {
@@ -134,6 +140,43 @@ export const TemplateLibraryPage: React.FC = () => {
       error('Network Error', err.message || 'Failed to connect to backend server.');
     } finally {
       setRestoringId(null);
+    }
+  };
+
+  // Permanent delete from Trash
+  const handlePermanentDeleteTemplate = async () => {
+    if (!templateToPurge) return;
+    setIsPurging(true);
+    try {
+      const res = await fetch(
+        `/api/templates/${encodeURIComponent(templateToPurge.id)}?name=${encodeURIComponent(
+          templateToPurge.name
+        )}&permanent=true`,
+        {
+          method: 'DELETE',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${localStorage.getItem('token') || ''}`,
+          },
+        }
+      );
+      const json = await res.json();
+      if (json.success) {
+        setTemplates((prev) =>
+          prev.filter((t) => t.id !== templateToPurge.id && t.name !== templateToPurge.name)
+        );
+        success(
+          'Template Deleted',
+          `Template "${templateToPurge.name}" was permanently removed from trash.`
+        );
+      } else {
+        error('Delete Failed', json.message || 'Could not permanently delete template.');
+      }
+    } catch (err: any) {
+      error('Network Error', err.message || 'Failed to connect to backend server.');
+    } finally {
+      setIsPurging(false);
+      setTemplateToPurge(null);
     }
   };
 
@@ -204,7 +247,7 @@ export const TemplateLibraryPage: React.FC = () => {
   const handleCreateNewTemplate = () => {
     try {
       sessionStorage.removeItem('editing_template');
-    } catch {}
+    } catch { }
     navigate('/templates/designer');
   };
 
@@ -240,26 +283,23 @@ export const TemplateLibraryPage: React.FC = () => {
             <button
               key={tab}
               onClick={() => setActiveTab(tab)}
-              className={`px-3 py-1.5 rounded-md transition-colors ${
-                activeTab === tab
-                  ? 'bg-white shadow-2xs font-bold text-[#1E3A8A]'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              className={`px-3 py-1.5 rounded-md transition-colors ${activeTab === tab
+                ? 'bg-white shadow-2xs font-bold text-[#1E3A8A]'
+                : 'text-slate-600 hover:text-slate-900'
+                }`}
             >
               {tab === 'ALL'
                 ? `All Active (${activeTemplates.length})`
-                : `${tab.charAt(0) + tab.slice(1).toLowerCase()} (${
-                    activeTemplates.filter((t) => t.status === tab).length
-                  })`}
+                : `${tab.charAt(0) + tab.slice(1).toLowerCase()} (${activeTemplates.filter((t) => t.status === tab).length
+                })`}
             </button>
           ))}
           <button
             onClick={() => setActiveTab('TRASH')}
-            className={`px-3 py-1.5 rounded-md transition-colors flex items-center gap-1.5 ${
-              activeTab === 'TRASH'
-                ? 'bg-amber-100/90 shadow-2xs font-bold text-amber-900 border border-amber-300'
-                : 'text-amber-800 hover:bg-amber-50'
-            }`}
+            className={`px-3 py-1.5 rounded-md transition-colors flex items-center gap-1.5 ${activeTab === 'TRASH'
+              ? 'bg-amber-100/90 shadow-2xs font-bold text-amber-900 border border-amber-300'
+              : 'text-amber-800 hover:bg-amber-50'
+              }`}
           >
             <Trash2 className="w-3.5 h-3.5 text-amber-700" />
             <span>Trash ({trashedTemplates.length})</span>
@@ -284,11 +324,10 @@ export const TemplateLibraryPage: React.FC = () => {
           {filteredTemplates.map((tmpl) => (
             <div
               key={tmpl.id}
-              className={`rounded-xl border shadow-xs hover:shadow-md transition-all flex flex-col justify-between overflow-hidden ${
-                tmpl.isDeleted || tmpl.inTrash
-                  ? 'bg-amber-50/20 border-amber-200'
-                  : 'bg-white border-slate-200/80'
-              }`}
+              className={`rounded-xl border shadow-xs hover:shadow-md transition-all flex flex-col justify-between overflow-hidden ${tmpl.isDeleted || tmpl.inTrash
+                ? 'bg-amber-50/20 border-amber-200'
+                : 'bg-white border-slate-200/80'
+                }`}
             >
               <div className="p-5 space-y-3">
                 {/* Header Badges */}
@@ -364,6 +403,17 @@ export const TemplateLibraryPage: React.FC = () => {
                       <RotateCcw className={`w-3.5 h-3.5 ${restoringId === tmpl.id ? 'animate-spin' : ''}`} />
                       <span>{restoringId === tmpl.id ? 'Restoring...' : 'Restore to Library'}</span>
                     </button>
+                    {isSuperAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => setTemplateToPurge(tmpl)}
+                        className="px-2.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-md font-bold flex items-center gap-1 text-xs shadow-2xs transition-colors"
+                        title="Permanently delete template from trash"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Delete</span>
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <div className="flex items-center gap-1">
@@ -589,6 +639,47 @@ export const TemplateLibraryPage: React.FC = () => {
               >
                 <Trash2 className={`w-3.5 h-3.5 ${isDeleting ? 'animate-spin' : ''}`} />
                 <span>{isDeleting ? 'Moving to Trash...' : 'Yes, Move to Trash'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Permanent Delete from Trash Confirmation Modal */}
+      {templateToPurge && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in duration-200">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4 animate-in zoom-in-95 duration-200">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 bg-rose-100 text-rose-700 rounded-xl shrink-0">
+                <Trash2 className="w-6 h-6" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-base font-bold text-slate-900">
+                  Permanently Delete Template?
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Are you sure you want to permanently remove <span className="font-mono font-bold text-slate-800">{templateToPurge.name}</span> from Trash? This action cannot be undone.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setTemplateToPurge(null)}
+                disabled={isPurging}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl transition-colors disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handlePermanentDeleteTemplate}
+                disabled={isPurging}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl shadow-xs transition-colors flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <Trash2 className={`w-3.5 h-3.5 ${isPurging ? 'animate-spin' : ''}`} />
+                <span>{isPurging ? 'Deleting...' : 'Delete Permanently'}</span>
               </button>
             </div>
           </div>

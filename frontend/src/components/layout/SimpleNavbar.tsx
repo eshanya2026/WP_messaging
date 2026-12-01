@@ -36,6 +36,10 @@ import {
   Zap,
   Sparkles,
   MessageSquare,
+  KeyRound,
+  Lock,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { cn } from '../../utils/cn';
 import { useAuth } from '../../context/AuthContext';
@@ -76,6 +80,52 @@ export const SimpleNavbar: React.FC = () => {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isTestMode, setIsTestMode] = useState<boolean>(true);
   const [isTogglingTestMode, setIsTogglingTestMode] = useState<boolean>(false);
+  const [showChangePasswordModal, setShowChangePasswordModal] = useState<boolean>(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPwdFields, setShowPwdFields] = useState(false);
+  const [isChangingPassword, setIsChangingPassword] = useState(false);
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newPassword.trim().length < 6) {
+      showError('Invalid Password', 'New password must be at least 6 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      showError('Mismatch', 'New password and confirmation do not match.');
+      return;
+    }
+    setIsChangingPassword(true);
+    try {
+      const res = await fetch('/api/auth/change-password', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${localStorage.getItem('token') || ''}`,
+        },
+        body: JSON.stringify({
+          currentPassword,
+          newPassword: newPassword.trim(),
+        }),
+      });
+      const json = await res.json();
+      if (res.ok && json.success) {
+        success('Password Updated', json.message);
+        setShowChangePasswordModal(false);
+        setCurrentPassword('');
+        setNewPassword('');
+        setConfirmPassword('');
+      } else {
+        showError('Update Failed', json.message || 'Could not update password.');
+      }
+    } catch (err: any) {
+      showError('Network Error', err.message || 'Unable to reach server.');
+    } finally {
+      setIsChangingPassword(false);
+    }
+  };
 
   useEffect(() => {
     fetch('/api/system/mode')
@@ -381,32 +431,30 @@ export const SimpleNavbar: React.FC = () => {
   };
 
   return (
+    <>
     <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200/80 shadow-2xs">
-      <div className="w-full px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-16">
+      <div className="w-full px-3 sm:px-6 lg:px-8">
+        <div className="flex items-center justify-between gap-2 h-16">
           {/* Left: Brand Identity */}
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 shrink">
             <Link
               to="/dashboard"
-              className="flex items-center gap-2.5 group focus:outline-none"
+              className="flex items-center gap-2 sm:gap-2.5 group focus:outline-none min-w-0"
             >
-              <div className="w-10 h-10 rounded-xl bg-white p-1 flex items-center justify-center shadow-xs border border-slate-200/90 group-hover:scale-105 transition-transform shrink-0">
+              <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-white p-1 flex items-center justify-center shadow-xs border border-slate-200/90 group-hover:scale-105 transition-transform shrink-0">
                 <img
                   src="/mapims-logo.png"
                   alt="MAPIMS Logo"
                   className="w-full h-full object-contain"
                 />
               </div>
-              <div className="flex flex-col">
+              <div className="flex flex-col min-w-0">
                 <div className="flex items-center gap-1.5 leading-none">
-                  <span className="font-extrabold text-sm tracking-tight text-slate-900">
+                  <span className="font-extrabold text-sm tracking-tight text-slate-900 truncate">
                     APH Connect
                   </span>
-                  <span className="text-[10px] font-bold px-1.5 py-0.5 bg-[#1E3A8A]/10 text-[#1E3A8A] rounded-md border border-[#1E3A8A]/20">
-                    MAPIMS
-                  </span>
                 </div>
-                <span className="text-[10px] text-slate-500 font-medium leading-none mt-1">
+                <span className="hidden sm:block text-[10px] text-slate-500 font-medium leading-none mt-1 truncate">
                   Employee Communication Platform
                 </span>
               </div>
@@ -542,7 +590,7 @@ export const SimpleNavbar: React.FC = () => {
           </nav>
 
           {/* Right: Super Admin Test Mode, Alerts & Profile */}
-          <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
             {currentUser.role === 'Super Admin' && (
               <button
                 type="button"
@@ -689,7 +737,7 @@ export const SimpleNavbar: React.FC = () => {
               </button>
 
               {showProfileMenu && (
-                <div className="absolute right-0 mt-2 w-60 bg-white rounded-2xl shadow-xl border border-slate-200 p-2 z-50 animate-in fade-in zoom-in-95 duration-150">
+                <div className="absolute right-0 mt-2 w-[min(15rem,calc(100vw-1.5rem))] bg-white rounded-2xl shadow-xl border border-slate-200 p-2 z-50 animate-in fade-in zoom-in-95 duration-150">
                   <div className="p-3 bg-slate-50 rounded-xl mb-1 border border-slate-100">
                     <p className="text-xs font-bold text-slate-900">{currentUser.name}</p>
                     <p className="text-[11px] text-slate-500 mt-0.5">{currentUser.role}</p>
@@ -724,6 +772,18 @@ export const SimpleNavbar: React.FC = () => {
                         </button>
                       </>
                     )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowProfileMenu(false);
+                        setShowChangePasswordModal(true);
+                      }}
+                      className="w-full flex items-center gap-2 p-2 hover:bg-slate-50 rounded-lg transition-colors text-left"
+                    >
+                      <KeyRound className="w-3.5 h-3.5 text-slate-400" />
+                      <span>Change Password</span>
+                    </button>
 
                     <div className="pt-1 mt-1 border-t border-slate-100">
                       <button
@@ -819,8 +879,19 @@ export const SimpleNavbar: React.FC = () => {
               </div>
             ))}
 
-            {/* Mobile Sign Out */}
-            <div className="pt-3 border-t border-slate-200">
+            {/* Mobile Change Password & Sign Out */}
+            <div className="pt-3 border-t border-slate-200 space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setShowChangePasswordModal(true);
+                }}
+                className="w-full flex items-center justify-center gap-2 p-2.5 rounded-xl bg-slate-100 text-slate-800 hover:bg-slate-200 text-xs font-bold transition-colors"
+              >
+                <KeyRound className="w-4 h-4" />
+                <span>Change Password</span>
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -838,5 +909,99 @@ export const SimpleNavbar: React.FC = () => {
         </div>
       )}
     </header>
+
+      {/* Change Password Modal (rendered outside sticky/backdrop-blur header) */}
+      {showChangePasswordModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl border border-slate-200 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <div className="p-2 bg-[#1E3A8A]/10 text-[#1E3A8A] rounded-xl">
+                  <Lock className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Change Password</h3>
+                  <p className="text-[11px] text-slate-500">{currentUser.email}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowChangePasswordModal(false)}
+                className="text-slate-400 hover:text-slate-600 p-1"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleChangePassword} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Current Password *</label>
+                <input
+                  type={showPwdFields ? 'text' : 'password'}
+                  required
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  placeholder="Enter current password"
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/20 focus:border-[#1E3A8A]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">New Password *</label>
+                <input
+                  type={showPwdFields ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Minimum 6 characters"
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/20 focus:border-[#1E3A8A]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Confirm New Password *</label>
+                <input
+                  type={showPwdFields ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Re-enter new password"
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/20 focus:border-[#1E3A8A]"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowPwdFields(!showPwdFields)}
+                className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-500 hover:text-slate-700"
+              >
+                {showPwdFields ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                <span>{showPwdFields ? 'Hide passwords' : 'Show passwords'}</span>
+              </button>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setShowChangePasswordModal(false)}
+                  disabled={isChangingPassword}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isChangingPassword}
+                  className="px-4 py-2 bg-[#1E3A8A] hover:bg-[#172554] text-white rounded-xl font-bold disabled:opacity-50"
+                >
+                  {isChangingPassword ? 'Updating...' : 'Update Password'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </>
   );
 };

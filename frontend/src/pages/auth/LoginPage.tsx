@@ -150,7 +150,7 @@ export const LoginPage: React.FC = () => {
                     href="#forgot"
                     onClick={(e) => {
                       e.preventDefault();
-                      alert('Hospital Password Reset: Please contact Hospital IT Desk at Ext 104 or it.support@mapims.org.');
+                      alert('Hospital Password Reset: Please contact Hospital IT Desk at Ext 2228.');
                     }}
                     className="text-[11px] font-semibold text-[#1E3A8A] hover:underline"
                   >

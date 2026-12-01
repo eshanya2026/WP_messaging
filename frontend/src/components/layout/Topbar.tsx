@@ -121,7 +121,7 @@ export const Topbar: React.FC<TopbarProps> = ({
         {/* Breadcrumb nav */}
         <nav className="flex items-center gap-1.5 text-xs text-slate-500 font-medium overflow-hidden">
           <Link to="/dashboard" className="hover:text-[#1E3A8A] transition-colors truncate">
-            MAPIMS
+            APH Connect
           </Link>
           {pathnames.map((segment, index) => {
             const isLast = index === pathnames.length - 1;

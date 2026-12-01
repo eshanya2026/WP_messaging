@@ -51,6 +51,27 @@ const hospitalUsers = [
 // to authorized test handsets (+91 95513 82296) to protect hospital staff from test traffic.
 export let IS_TEST_MODE = true;
 const TEST_MODE_REDIS_KEY = 'aph_connect:is_test_mode';
+const USER_PASSWORDS_REDIS_KEY = 'aph_connect:user_passwords';
+const userPasswordOverrides: Record<string, string> = {};
+
+export const initUserPasswordsState = async (): Promise<void> => {
+  try {
+    const redis = getRedisClient();
+    const saved = await redis.hgetall(USER_PASSWORDS_REDIS_KEY);
+    if (saved && typeof saved === 'object') {
+      Object.entries(saved).forEach(([email, pwd]) => {
+        if (pwd) userPasswordOverrides[email.toLowerCase()] = pwd;
+      });
+      console.log(`[Auth] Loaded ${Object.keys(userPasswordOverrides).length} custom user password(s) from Redis.`);
+    }
+  } catch (err: any) {
+    console.warn('[Auth] Could not load custom passwords from Redis:', err?.message || err);
+  }
+};
+
+const getEffectivePassword = (user: { email: string; password: string }): string => {
+  return userPasswordOverrides[user.email.toLowerCase()] || user.password;
+};
 
 export const initSystemModeState = async (): Promise<void> => {
   try {
@@ -177,7 +198,7 @@ export const login = (req: Request, res: Response) => {
     (u) => u.email.toLowerCase() === String(email).trim().toLowerCase()
   );
 
-  if (!matched || matched.password !== String(password)) {
+  if (!matched || getEffectivePassword(matched) !== String(password)) {
     return res.status(401).json({ success: false, message: 'Invalid official email or password.' });
   }
 
@@ -208,6 +229,52 @@ export const login = (req: Request, res: Response) => {
 
 export const getMe = (req: AuthRequest, res: Response) => {
   res.json({ success: true, user: req.user });
+};
+
+export const changePassword = async (req: AuthRequest, res: Response) => {
+  const { currentPassword, newPassword } = req.body;
+  const userEmail = req.user?.email?.toLowerCase();
+  if (!userEmail) {
+    return res.status(401).json({ success: false, message: 'Authentication required.' });
+  }
+  if (!currentPassword || !newPassword) {
+    return res.status(400).json({ success: false, message: 'Current password and new password are required.' });
+  }
+  if (String(newPassword).trim().length < 6) {
+    return res.status(400).json({ success: false, message: 'New password must be at least 6 characters.' });
+  }
+
+  const matched = hospitalUsers.find((u) => u.email.toLowerCase() === userEmail);
+  if (!matched) {
+    return res.status(404).json({ success: false, message: 'User account not found.' });
+  }
+  if (getEffectivePassword(matched) !== String(currentPassword)) {
+    return res.status(400).json({ success: false, message: 'Current password is incorrect.' });
+  }
+
+  const nextPwd = String(newPassword).trim();
+  userPasswordOverrides[userEmail] = nextPwd;
+  try {
+    const redis = getRedisClient();
+    await redis.hset(USER_PASSWORDS_REDIS_KEY, userEmail, nextPwd);
+  } catch (err: any) {
+    console.warn('[Auth] Failed to persist password to Redis:', err?.message || err);
+  }
+
+  auditLogsStore.unshift({
+    id: `aud-${Date.now()}`,
+    timestamp: new Date().toISOString().replace('T', ' ').slice(0, 19),
+    actor: matched.name,
+    actorRole: matched.role,
+    action: 'PASSWORD_CHANGED',
+    module: 'Authentication',
+    resourceId: matched.email,
+    details: `${matched.name} (${matched.role}) updated their login password.`,
+    ipAddress: req.ip || '127.0.0.1',
+    status: 'SUCCESS',
+  });
+
+  res.json({ success: true, message: 'Password updated successfully. Use your new password on next sign-in.' });
 };
 
 // 2. Employees Controller

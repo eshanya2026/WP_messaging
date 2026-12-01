@@ -16,7 +16,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   return (
     <div className="flex flex-col md:flex-row md:items-center justify-between pb-5 gap-4 border-b border-slate-200/80 mb-6">
       <div>
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5 flex-wrap">
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
             {title}
           </h1>

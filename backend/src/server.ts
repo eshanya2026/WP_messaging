@@ -9,7 +9,7 @@ import { RetryService } from './services/retryService.js';
 import { VaatiReplyService } from './services/vaatiReplyService.js';
 import { VaatiService } from './services/vaatiService.js';
 import { handleShortlinkRedirect } from './controllers/shortlinkController.js';
-import { warmLiveDeliveryCache, initSystemModeState } from './controllers/apiController.js';
+import { warmLiveDeliveryCache, initSystemModeState, initUserPasswordsState } from './controllers/apiController.js';
 
 const app = express();
 
@@ -58,6 +58,7 @@ async function startServer() {
   await connectDB();
   await VaatiService.initPersistedState();
   await initSystemModeState();
+  await initUserPasswordsState();
   RetryService.init();
   VaatiReplyService.initAutoSync();
   app.listen(ENV.PORT, () => {

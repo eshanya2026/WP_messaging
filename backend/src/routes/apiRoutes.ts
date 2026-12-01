@@ -3,6 +3,7 @@ import { authenticate, requireRole } from '../middleware/auth.js';
 import {
   login,
   getMe,
+  changePassword,
   getEmployees,
   createEmployee,
   bulkImportEmployees,
@@ -62,6 +63,7 @@ const router = Router();
 // Auth routes
 router.post('/auth/login', login);
 router.get('/auth/me', authenticate, getMe);
+router.post('/auth/change-password', authenticate, changePassword);
 
 // Employee routes
 router.get('/employees', authenticate, getEmployees);
