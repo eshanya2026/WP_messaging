@@ -25,8 +25,6 @@ import {
   ChevronDown,
   Hospital,
   Bell,
-  Shield,
-  CheckCircle,
   Menu,
   X,
   User,
@@ -41,6 +39,7 @@ import {
 } from 'lucide-react';
 import { cn } from '../../utils/cn';
 import { useAuth } from '../../context/AuthContext';
+import { useOperationalAlerts } from '../../hooks/useOperationalAlerts';
 import { UserRole } from '../../types';
 
 interface NavDropdownItem {
@@ -64,10 +63,11 @@ interface NavGroup {
 export const SimpleNavbar: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
-  const { currentUser, switchRole, logout } = useAuth();
+  const { currentUser, logout } = useAuth();
+  const { alerts, unreadCount, readIds, refresh: refreshAlerts, markAsRead, markAllRead } =
+    useOperationalAlerts();
 
   const [activeDropdown, setActiveDropdown] = useState<string | null>(null);
-  const [showRoleMenu, setShowRoleMenu] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -95,7 +95,6 @@ export const SimpleNavbar: React.FC = () => {
   };
 
   const navRef = useRef<HTMLDivElement>(null);
-  const roleRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
 
@@ -104,9 +103,6 @@ export const SimpleNavbar: React.FC = () => {
     const handleClickOutside = (event: MouseEvent) => {
       if (navRef.current && !navRef.current.contains(event.target as Node)) {
         setActiveDropdown(null);
-      }
-      if (roleRef.current && !roleRef.current.contains(event.target as Node)) {
-        setShowRoleMenu(false);
       }
       if (notifRef.current && !notifRef.current.contains(event.target as Node)) {
         setShowNotifications(false);
@@ -311,13 +307,6 @@ export const SimpleNavbar: React.FC = () => {
     }))
     .filter((g) => g.items.length > 0);
 
-  const roles: UserRole[] = [
-    'Super Admin',
-    'HR',
-    'MS',
-    'MD',
-  ];
-
   const isCurrentSection = (basePath: string) => {
     return location.pathname.startsWith(basePath);
   };
@@ -497,104 +486,91 @@ export const SimpleNavbar: React.FC = () => {
             })}
           </nav>
 
-          {/* Right: Role Switcher, Alerts & Profile */}
+          {/* Right: Alerts & Profile */}
           <div className="flex items-center gap-2 sm:gap-3">
-            {/* Role Switcher Pill */}
-            <div ref={roleRef} className="relative">
-              <button
-                type="button"
-                onClick={() => setShowRoleMenu(!showRoleMenu)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200/90 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 transition-colors shadow-2xs"
-                title="Switch User Role to test RBAC"
-              >
-                <Shield className="w-3.5 h-3.5 text-[#059669]" />
-                <span className="hidden sm:inline text-slate-400 font-normal">Role:</span>
-                <span className="text-[#1E3A8A] font-bold">{currentUser.role}</span>
-                <ChevronDown className="w-3 h-3 text-slate-400 ml-0.5" />
-              </button>
-
-              {showRoleMenu && (
-                <div className="absolute right-0 mt-2 w-56 bg-white rounded-2xl shadow-xl border border-slate-200 py-1.5 z-50 animate-in fade-in zoom-in-95 duration-150">
-                  <div className="px-3.5 py-2 border-b border-slate-100">
-                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                      Interactive RBAC Tester
-                    </p>
-                    <p className="text-xs text-slate-600 mt-0.5">Switch active user role</p>
-                  </div>
-                  {roles.map((r) => (
-                    <button
-                      key={r}
-                      type="button"
-                      onClick={() => {
-                        switchRole(r);
-                        setShowRoleMenu(false);
-                      }}
-                      className={cn(
-                        'w-full px-3.5 py-2 text-left text-xs flex items-center justify-between hover:bg-slate-50 transition-colors',
-                        currentUser.role === r
-                          ? 'font-bold text-[#1E3A8A] bg-[#1E3A8A]/5'
-                          : 'text-slate-700'
-                      )}
-                    >
-                      <span>{r}</span>
-                      {currentUser.role === r && (
-                        <CheckCircle className="w-3.5 h-3.5 text-[#1E3A8A]" />
-                      )}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
             {/* Notifications Alert Bell */}
             <div ref={notifRef} className="relative">
               <button
                 type="button"
-                onClick={() => setShowNotifications(!showNotifications)}
+                onClick={() => {
+                  const next = !showNotifications;
+                  setShowNotifications(next);
+                  if (next) refreshAlerts();
+                }}
                 className="p-2 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-xl relative transition-colors"
                 aria-label="Notifications"
               >
                 <Bell className="w-4 h-4" />
-                <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#059669] ring-2 ring-white" />
+                {unreadCount > 0 && (
+                  <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#059669] ring-2 ring-white" />
+                )}
               </button>
 
               {showNotifications && (
                 <div className="absolute right-0 mt-2 w-80 bg-white rounded-2xl shadow-xl border border-slate-200 py-2 z-50 animate-in fade-in zoom-in-95 duration-150">
-                  <div className="px-4 py-2 border-b border-slate-100 flex items-center justify-between">
+                  <div className="px-4 py-2 border-b border-slate-100 flex items-center justify-between gap-2">
                     <h4 className="text-xs font-bold text-slate-800">Operational Alerts</h4>
-                    <span className="text-[10px] text-slate-500 font-medium">2 Unread</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] text-slate-500 font-medium">
+                        {unreadCount} Unread
+                      </span>
+                      {unreadCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={markAllRead}
+                          className="text-[10px] font-semibold text-[#1E3A8A] hover:underline"
+                        >
+                          Mark all read
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
-                    <div
-                      onClick={() => {
-                        setShowNotifications(false);
-                        navigate('/campaigns/history');
-                      }}
-                      className="p-3 hover:bg-slate-50 transition-colors cursor-pointer"
-                    >
-                      <p className="text-xs font-semibold text-slate-800">
-                        Broadcast Log Updated
-                      </p>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
-                        New hospital broadcast notice has been registered.
-                      </p>
-                      <span className="text-[10px] text-slate-400 mt-1 block">10 mins ago</span>
-                    </div>
-                    <div
-                      onClick={() => {
-                        setShowNotifications(false);
-                        navigate('/reports/delivery');
-                      }}
-                      className="p-3 hover:bg-slate-50 transition-colors cursor-pointer"
-                    >
-                      <p className="text-xs font-semibold text-rose-600">
-                        5 Failed Messages Detected
-                      </p>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
-                        Rate limit & opt-out alerts on Campaign CMP-2026-089.
-                      </p>
-                      <span className="text-[10px] text-slate-400 mt-1 block">1 hour ago</span>
-                    </div>
+                    {alerts.length === 0 ? (
+                      <div className="p-4 text-center text-xs text-slate-500">
+                        No active operational alerts.
+                      </div>
+                    ) : (
+                      alerts.map((alert) => {
+                        const isUnread = !readIds.has(alert.id);
+                        return (
+                          <div
+                            key={alert.id}
+                            onClick={() => {
+                              markAsRead(alert.id);
+                              setShowNotifications(false);
+                              navigate(alert.route);
+                            }}
+                            className={cn(
+                              'p-3 hover:bg-slate-50 transition-colors cursor-pointer',
+                              isUnread ? 'bg-slate-50/60' : ''
+                            )}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <p
+                                className={cn(
+                                  'text-xs font-semibold',
+                                  alert.severity === 'danger'
+                                    ? 'text-rose-600'
+                                    : alert.severity === 'warning'
+                                    ? 'text-amber-700'
+                                    : 'text-slate-800'
+                                )}
+                              >
+                                {alert.title}
+                              </p>
+                              {isUnread && (
+                                <span className="w-1.5 h-1.5 rounded-full bg-[#059669] mt-1 shrink-0" />
+                              )}
+                            </div>
+                            <p className="text-[11px] text-slate-500 mt-0.5">{alert.description}</p>
+                            <span className="text-[10px] text-slate-400 mt-1 block">
+                              {alert.timeLabel}
+                            </span>
+                          </div>
+                        );
+                      })
+                    )}
                   </div>
                 </div>
               )}

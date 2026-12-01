@@ -56,20 +56,6 @@ export const LoginPage: React.FC = () => {
     }
   };
 
-  const handleQuickLogin = async (userEmail: string) => {
-    setEmail(userEmail);
-    setPassword('mapims2026');
-    setIsLoading(true);
-    setErrorMessage('');
-
-    const res = await login(userEmail, 'mapims2026');
-    if (res.success) {
-      success('Demo Account Loaded', `Signed in with role privileges.`);
-      navigate(from, { replace: true });
-    }
-    setIsLoading(false);
-  };
-
   return (
     <div className="min-h-screen bg-[#F5F7FB] flex flex-col justify-center py-10 px-4 sm:px-6 lg:px-8">
       {/* Container */}
@@ -92,9 +78,6 @@ export const LoginPage: React.FC = () => {
 
             <div className="flex items-center gap-2">
               <span className="font-extrabold text-2xl tracking-tight">APH Connect</span>
-              <span className="text-[10px] font-bold px-2 py-0.5 bg-white/20 rounded-md">
-                MAPIMS
-              </span>
             </div>
             <p className="text-sm text-slate-200 font-medium mt-1">
               Employee Communication Platform
@@ -126,7 +109,7 @@ export const LoginPage: React.FC = () => {
                   Hospital Staff Portal Sign-In
                 </h3>
                 <p className="text-xs text-slate-500 mt-1">
-                  Authenticate with your official MAPIMS credentials to continue.
+                  Authenticate with your official hospital credentials to continue.
                 </p>
               </div>
               <div className="p-2 bg-slate-100 rounded-xl text-[#1E3A8A] hidden sm:block">
@@ -224,74 +207,6 @@ export const LoginPage: React.FC = () => {
                 )}
               </button>
             </form>
-          </div>
-
-          {/* Quick Demo Accounts (1-Click Login: Admin & Super Admin) */}
-          <div className="mt-8 pt-6 border-t border-slate-100">
-            <div className="flex items-center justify-between mb-2.5">
-              <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                Quick Role Sign-In
-              </span>
-              <span className="text-[10px] text-slate-400">Select authorized role</span>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => handleQuickLogin('superadmin@mapims.org')}
-                className="p-2.5 rounded-xl bg-slate-50 hover:bg-[#1E3A8A] hover:text-white border border-slate-200/80 text-left transition-all group shadow-2xs text-xs cursor-pointer"
-              >
-                <div className="font-bold text-slate-800 group-hover:text-white flex items-center justify-between">
-                  <span>Super Admin</span>
-                  <span className="text-[9px] px-1.5 py-0.2 rounded bg-blue-100 text-[#1E3A8A] group-hover:bg-white/20 group-hover:text-white font-mono">Full</span>
-                </div>
-                <div className="text-[10px] text-slate-500 group-hover:text-blue-100 mt-0.5 truncate">
-                  superadmin@mapims.org
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleQuickLogin('hr@mapims.org')}
-                className="p-2.5 rounded-xl bg-slate-50 hover:bg-[#1E3A8A] hover:text-white border border-slate-200/80 text-left transition-all group shadow-2xs text-xs cursor-pointer"
-              >
-                <div className="font-bold text-slate-800 group-hover:text-white flex items-center justify-between">
-                  <span>HR (Human Resources)</span>
-                  <span className="text-[9px] px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800 group-hover:bg-white/20 group-hover:text-white font-mono">Staff</span>
-                </div>
-                <div className="text-[10px] text-slate-500 group-hover:text-blue-100 mt-0.5 truncate">
-                  hr@mapims.org
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleQuickLogin('ms@mapims.org')}
-                className="p-2.5 rounded-xl bg-slate-50 hover:bg-[#1E3A8A] hover:text-white border border-slate-200/80 text-left transition-all group shadow-2xs text-xs cursor-pointer"
-              >
-                <div className="font-bold text-slate-800 group-hover:text-white flex items-center justify-between">
-                  <span>MS (Medical Supt)</span>
-                  <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 group-hover:bg-white/20 group-hover:text-white font-mono">Clinical</span>
-                </div>
-                <div className="text-[10px] text-slate-500 group-hover:text-blue-100 mt-0.5 truncate">
-                  ms@mapims.org
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleQuickLogin('md@mapims.org')}
-                className="p-2.5 rounded-xl bg-slate-50 hover:bg-[#1E3A8A] hover:text-white border border-slate-200/80 text-left transition-all group shadow-2xs text-xs cursor-pointer"
-              >
-                <div className="font-bold text-slate-800 group-hover:text-white flex items-center justify-between">
-                  <span>MD (Managing Dir)</span>
-                  <span className="text-[9px] px-1.5 py-0.2 rounded bg-purple-100 text-purple-800 group-hover:bg-white/20 group-hover:text-white font-mono">Apex</span>
-                </div>
-                <div className="text-[10px] text-slate-500 group-hover:text-blue-100 mt-0.5 truncate">
-                  md@mapims.org
-                </div>
-              </button>
-            </div>
           </div>
         </div>
       </div>
