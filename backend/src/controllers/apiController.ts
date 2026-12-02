@@ -277,6 +277,49 @@ export const changePassword = async (req: AuthRequest, res: Response) => {
   res.json({ success: true, message: 'Password updated successfully. Use your new password on next sign-in.' });
 };
 
+export const adminResetPassword = async (req: AuthRequest, res: Response) => {
+  const { email, newPassword } = req.body;
+  const targetEmail = String(email || '').trim().toLowerCase();
+  if (!targetEmail || !newPassword) {
+    return res.status(400).json({ success: false, message: 'User email and new password are required.' });
+  }
+  if (String(newPassword).trim().length < 6) {
+    return res.status(400).json({ success: false, message: 'New password must be at least 6 characters.' });
+  }
+
+  const matched = hospitalUsers.find((u) => u.email.toLowerCase() === targetEmail);
+  if (!matched) {
+    return res.status(404).json({ success: false, message: 'User account not found.' });
+  }
+
+  const nextPwd = String(newPassword).trim();
+  userPasswordOverrides[targetEmail] = nextPwd;
+  try {
+    const redis = getRedisClient();
+    await redis.hset(USER_PASSWORDS_REDIS_KEY, targetEmail, nextPwd);
+  } catch (err: any) {
+    console.warn('[Auth] Failed to persist admin reset password to Redis:', err?.message || err);
+  }
+
+  auditLogsStore.unshift({
+    id: `aud-${Date.now()}`,
+    timestamp: new Date().toISOString().replace('T', ' ').slice(0, 19),
+    actor: req.user?.name || 'Super Admin',
+    actorRole: req.user?.role || 'Super Admin',
+    action: 'ADMIN_PASSWORD_RESET',
+    module: 'User Management',
+    resourceId: matched.email,
+    details: `Super Admin reset login password for ${matched.name} (${matched.role}).`,
+    ipAddress: req.ip || '127.0.0.1',
+    status: 'SUCCESS',
+  });
+
+  res.json({
+    success: true,
+    message: `Password for ${matched.name} (${matched.email}) has been reset.`,
+  });
+};
+
 // 2. Employees Controller
 export const getEmployees = (req: Request, res: Response) => {
   res.json({ success: true, count: employeesStore.length, data: employeesStore });

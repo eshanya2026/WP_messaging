@@ -4,6 +4,7 @@ import {
   login,
   getMe,
   changePassword,
+  adminResetPassword,
   getEmployees,
   createEmployee,
   bulkImportEmployees,
@@ -64,6 +65,7 @@ const router = Router();
 router.post('/auth/login', login);
 router.get('/auth/me', authenticate, getMe);
 router.post('/auth/change-password', authenticate, changePassword);
+router.post('/auth/admin-reset-password', authenticate, requireRole('Super Admin'), adminResetPassword);
 
 // Employee routes
 router.get('/employees', authenticate, getEmployees);
